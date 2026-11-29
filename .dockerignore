@@ -29,3 +29,5 @@ Lektion08.pdf
 # Local API keys must never enter a build context.
 claude-api.txt
 *api-key*
+# The course report is not part of the build.
+devops.tex

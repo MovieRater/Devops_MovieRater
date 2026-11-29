@@ -42,3 +42,6 @@ test-results
 
 # Local API keys (the server reads its key from /opt/movierater/secrets).
 claude-api.txt
+
+# The course report stays local (not part of the repository).
+devops.tex
