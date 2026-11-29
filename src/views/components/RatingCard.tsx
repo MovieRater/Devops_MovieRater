@@ -3,6 +3,7 @@ import { ImdbLogo } from './logos/ImdbLogo';
 import { RottenTomatoesLogo } from './logos/RottenTomatoesLogo';
 import { MetacriticLogo } from './logos/MetacriticLogo';
 import { Rating, EnabledRatings } from '../../models/movie';
+import { formatRating, ratingColor } from '../../models/ratingDisplay';
 
 interface RatingCardProps {
   title: string;
@@ -14,29 +15,10 @@ interface RatingCardProps {
   enabledRatings?: EnabledRatings;
 }
 
-function getRatingColor(value: number, platform: 'imdb' | 'rt' | 'metacritic'): string {
-  if (platform === 'imdb') {
-    if (value >= 7) return 'text-green-400';
-    if (value >= 5) return 'text-yellow-400';
-    return 'text-red-400';
-  } else if (platform === 'rt') {
-    if (value >= 60) return 'text-green-400';
-    if (value >= 40) return 'text-yellow-400';
-    return 'text-red-400';
-  } else {
-    if (value >= 61) return 'text-green-400';
-    if (value >= 40) return 'text-yellow-400';
-    return 'text-red-400';
-  }
-}
-
 export function RatingCard({ title, director, ratings, onClick, posterUrl, year, enabledRatings }: RatingCardProps) {
-  // Only IMDb uses decimal format (1-10 with 1 decimal)
-  const imdbRating = ratings.imdb.toFixed(1);
-  
-  const imdbColor = getRatingColor(ratings.imdb, 'imdb');
-  const rtColor = getRatingColor(ratings.rottenTomatoes, 'rt');
-  const metacriticColor = getRatingColor(ratings.metacritic, 'metacritic');
+  const imdbColor = ratingColor(ratings.imdb, 'imdb');
+  const rtColor = ratingColor(ratings.rottenTomatoes, 'rottenTomatoes');
+  const metacriticColor = ratingColor(ratings.metacritic, 'metacritic');
 
   // Default to all enabled if not provided
   const ratingsToShow = enabledRatings || { imdb: true, rottenTomatoes: true, metacritic: true };
@@ -77,7 +59,7 @@ export function RatingCard({ title, director, ratings, onClick, posterUrl, year,
               {ratingsToShow.imdb && (
                 <div className="flex items-center gap-2">
                   <ImdbLogo className="h-8 w-8 flex-shrink-0" />
-                  <div className={imdbColor}>{imdbRating}</div>
+                  <div className={imdbColor}>{formatRating(ratings.imdb, 'imdb')}</div>
                 </div>
               )}
 
@@ -85,7 +67,7 @@ export function RatingCard({ title, director, ratings, onClick, posterUrl, year,
               {ratingsToShow.rottenTomatoes && (
                 <div className="flex items-center gap-2">
                   <RottenTomatoesLogo className="h-8 w-8 flex-shrink-0" />
-                  <div className={rtColor}>{ratings.rottenTomatoes}%</div>
+                  <div className={rtColor}>{formatRating(ratings.rottenTomatoes, 'rottenTomatoes')}</div>
                 </div>
               )}
 
@@ -93,7 +75,7 @@ export function RatingCard({ title, director, ratings, onClick, posterUrl, year,
               {ratingsToShow.metacritic && (
                 <div className="flex items-center gap-2">
                   <MetacriticLogo className="h-7 w-7 flex-shrink-0" />
-                  <div className={metacriticColor}>{ratings.metacritic}</div>
+                  <div className={metacriticColor}>{formatRating(ratings.metacritic, 'metacritic')}</div>
                 </div>
               )}
             </div>
