@@ -10,6 +10,11 @@ export function hasRating(value: number): boolean {
     return value > 0;
 }
 
+/** False when no source has a score for the film; such films are left out of the list. */
+export function hasAnyRating(ratings: Rating): boolean {
+    return hasRating(ratings.imdb) || hasRating(ratings.rottenTomatoes) || hasRating(ratings.metacritic);
+}
+
 /** Shown instead of a number when a rating is missing. */
 export const MISSING_RATING = '–';
 
