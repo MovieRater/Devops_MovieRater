@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LogIn, LogOut, Trash2 } from 'lucide-react';
+import { LogIn, LogOut, Trash2, User } from 'lucide-react';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -25,13 +25,14 @@ interface AccountMenuProps {
     onSignIn: () => void;
     onSignOut: () => void;
     onDeleteAccount: () => Promise<void>;
+    onOpenProfile: () => void;
 }
 
 function initialsOf(name: string) {
     return name.trim().slice(0, 2).toUpperCase() || '?';
 }
 
-export function AccountMenu({ user, loading, onSignIn, onSignOut, onDeleteAccount }: AccountMenuProps) {
+export function AccountMenu({ user, loading, onSignIn, onSignOut, onDeleteAccount, onOpenProfile }: AccountMenuProps) {
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -89,6 +90,10 @@ export function AccountMenu({ user, loading, onSignIn, onSignOut, onDeleteAccoun
                         )}
                     </DropdownMenuLabel>
                     <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={onOpenProfile}>
+                        <User className="w-4 h-4" />
+                        Profile
+                    </DropdownMenuItem>
                     <DropdownMenuItem onSelect={onSignOut}>
                         <LogOut className="w-4 h-4" />
                         Sign out

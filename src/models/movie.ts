@@ -34,4 +34,4 @@ export interface EnabledRatings {
   metacritic: boolean;
 }
 
-export type Screen = 'home' | 'details' | 'taste';
+export type Screen = 'home' | 'details' | 'taste' | 'profile';
