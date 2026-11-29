@@ -12,11 +12,13 @@
     "test": "npm run test:unit && npm run test:pipeline",
     "test:unit": "vitest run",
     "test:pipeline": "node --test \"scripts/**/*.{test,spec}.{js,mjs,cjs}\"",
-    "test:integration": "node scripts/run-integration-tests.mjs",
+    "test:integration": "npm run test:integration:app && npm run test:integration:deploy",
     "test:e2e": "playwright test",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --config vitest.coverage.config.ts --coverage",
     "test:ci": "npm run test:coverage && npm run test:pipeline",
+    "test:integration:deploy": "node scripts/run-integration-tests.mjs",
+    "test:integration:app": "vitest run --config vitest.integration.config.ts",
     "build:api": "node scripts/build-api.mjs"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateSupabaseConfig } from './supabaseConfig';
+import { validateSupabaseConfig } from '@/models/supabaseConfig';
 
 const valid = {
   VITE_SUPABASE_URL: 'https://example.supabase.co',

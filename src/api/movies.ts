@@ -12,7 +12,7 @@ import {
 } from "./tmdb";
 
 import { getOmdbRatingsCached } from "./omdb";
-import { hasAnyRating } from "@/models/ratingDisplay";
+import { isListable } from "@/models/ratingDisplay";
 
 import {
     BasicMovie,
@@ -217,7 +217,8 @@ async function fetchTrendingPage(page: number): Promise<TrendingMovie[]> {
     return Promise.all(mapped.map(buildTrendingMovie));
 }
 
-const ratedCount = (movies: TrendingMovie[]) => movies.filter((m) => hasAnyRating(m.ratings)).length;
+// Films waiting for a retry count as listed, so an OMDb outage does not trigger more pages.
+const ratedCount = (movies: TrendingMovie[]) => movies.filter(isListable).length;
 
 export async function loadTrendingMovies(): Promise<TrendingMovie[]> {
     // 1. Try cache, retrying movies that were incomplete last time

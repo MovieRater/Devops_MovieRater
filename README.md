@@ -149,23 +149,57 @@ npm run build
 
 App- og deployment-tests bruger mocks og kontakter ikke produktionsdatabasen.
 
-`npm test` kører alle app-tests i `src/` og `tests/unit/` samt Node-tests i
-`scripts/`, også i undermapper. Brug `.test` eller `.spec` i filnavnet.
-`npm run test:coverage` kører app-testene med en coverage-rapport i `coverage/`.
-På Linux med Bash køres
-shell-integrationstests i `tests/` med `npm run test:integration`.
-Playwright tester den kørende MovieRater-app. Installer Chromium én gang og kør:
+Testene organiseres efter testniveau og funktionalitet:
+
+```text
+tests/
+  unit/
+    configuration/       # Validering af Supabase-konfiguration
+    movies/              # Ratingvisning, skjulte film og hentning af flere sider
+    preferences/         # Lokale valg, fejl og kontoskift
+    reactions/           # Reaktioner (movie_reactions) og deres store
+    taste/               # Smagsprofil, AI-klient, API-server og anbefalingslogik
+  integration/
+    movies/              # Rigtige API-adaptere, cache og UI sammen
+    preferences/         # UI/store og repository/Supabase-klient
+  e2e/                   # Brugerforløb i Chromium
+  deployment/            # Deployment- og rollback-scenarier
+  helpers/fixtures/      # Eksterne API-svar med kendte film og ratings
+```
+
+| Kommando | Indhold |
+| --- | --- |
+| `npm test` | Unit-tests og Node-tests i `scripts/` |
+| `npm run test:integration:app` | Funktionelle integrationstests |
+| `npm run test:integration:deploy` | Shell-tests af deployment |
+| `npm run test:integration` | Begge integrationssuiter |
+| `npm run test:coverage` | Unit- og integrationstests med samlet coverage |
+| `npm run test:e2e` | Brugerforløb i en rigtig browser |
+
+Coverage findes i `coverage/index.html`. Browser-tests indgår ikke i denne
+coverage-måling. Installer Chromium én gang:
 
 ```sh
 npx playwright install chromium
 npm run test:e2e
+npx playwright show-report
 ```
 
-Browser-testene findes i `tests/e2e/`. De bruger syntetiske Supabase-værdier.
-Playwright starter selv en isoleret Vite-server.
-Pipelineens fælles `test`-job kører `npm run test:ci` (app-tests med coverage og Node-tests),
-`npm run test:integration` og `npm run test:e2e`. Coverage gemmes som et
-workflow-artifakt; ved browserfejl gemmes også HTML-rapport og testresultater.
+Integrationstestene kontrollerer bl.a. filmratings, søgning, detaljer, filtre,
+ratingvalg og browsing ved fejl hos ratingudbyderen. Browser-testene kontrollerer
+også, at valg overlever reload, at mindst én ratingkilde forbliver aktiv, og at
+kontovalg indlæses og gemmes via den rigtige Supabase-klient. OAuth-login er
+ikke automatiseret: kontotestene starter med en syntetisk session.
+
+Eksterne HTTP-svar er fixtures; uventede eksterne requests får testene til at
+fejle. Det beviser ikke persistence eller adgangspolitikker i en rigtig database.
+En fremtidig `tests/database/`-suite kræver isoleret Supabase med schema og seeddata.
+Taste-forløbet har fortsat unit-tests; fuld browserdækning er ikke tilføjet her.
+
+Pipelineens `test`-job kører `npm run test:ci` (unit- og integrationstests med
+coverage samt Node-tests), `npm run test:integration:deploy` og `npm run test:e2e`.
+Coverage gemmes som workflow-artifakt. Ved browserfejl gemmes HTML-rapport,
+screenshots og traces.
 
 ## Vedligeholdelse
 

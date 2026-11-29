@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   pages: {} as Record<number, number[]>,
   /** Movie ids that OMDb has ratings for. */
   rated: new Set<number>(),
+  omdbDown: false,
 }));
 
 vi.mock('@/api/tmdb', () => ({
@@ -21,6 +22,7 @@ vi.mock('@/api/tmdb', () => ({
 }));
 vi.mock('@/api/omdb', () => ({
   getOmdbRatingsCached: vi.fn(async (imdbId: string) => {
+    if (mocks.omdbDown) throw new Error('OMDb 503');
     const id = Number(imdbId.slice(2));
     return mocks.rated.has(id)
       ? { imdb: 7, rottenTomatoes: 80, metacritic: 70 }
@@ -38,6 +40,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.pages = {};
   mocks.rated = new Set();
+  mocks.omdbDown = false;
 });
 
 describe('loadTrendingMovies', () => {
@@ -67,6 +70,16 @@ describe('loadTrendingMovies', () => {
     mocks.pages = { 1: range(1, 20), 2: range(21, 3) };
     await loadTrendingMovies();
     expect(getTrendingMovies).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the films and fetches no further pages while OMDb is down', async () => {
+    mocks.pages = { 1: range(1, 20), 2: range(21, 20) };
+    mocks.omdbDown = true;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const movies = await loadTrendingMovies();
+    expect(getTrendingMovies).toHaveBeenCalledTimes(1);
+    expect(movies).toHaveLength(20);
+    expect(movies.every((m) => m.retryNeeded)).toBe(true);
   });
 
   it('skips films that moved between pages instead of listing them twice', async () => {

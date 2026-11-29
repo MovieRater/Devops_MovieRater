@@ -14,7 +14,7 @@ import { useDisplayPrefsStore } from './controllers/useDisplayPrefsStore';
 import { useSyncPreferences } from './controllers/useSyncPreferences';
 import { useSyncReactions } from './controllers/useReactions';
 import { useSyncTasteVerdicts } from './controllers/useTasteVerdicts';
-import { compareRatings, hasAnyRating } from './models/ratingDisplay';
+import { compareRatings, isListable } from './models/ratingDisplay';
 
 
 
@@ -139,8 +139,8 @@ export default function App() {
 
   // Apply filters and sorting
   const applyFilters = useCallback((movies: TrendingMovie[]) => {
-    // Films without a single score (no IMDb ID, or OMDb has nothing) are not worth listing.
-    let filtered = movies.filter((movie) => hasAnyRating(movie.ratings));
+    // Films without a single score are not worth listing (isListable keeps unknown ones).
+    let filtered = movies.filter(isListable);
 
     if (filters.genres.length > 0) {
       filtered = filtered.filter(movie =>

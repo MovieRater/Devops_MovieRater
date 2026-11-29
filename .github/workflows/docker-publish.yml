@@ -55,11 +55,11 @@ jobs:
           npm run lint
           npm run typecheck
 
-      - name: Run tests with coverage
+      - name: Run unit and application integration tests with coverage
         run: npm run test:ci
 
-      - name: Run deployment tests
-        run: npm run test:integration
+      - name: Run deployment integration tests
+        run: npm run test:integration:deploy
 
       - name: Run browser tests
         run: |

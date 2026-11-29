@@ -127,7 +127,8 @@ export async function getOmdbRatingsCached(imdbId: string): Promise<OmdbRatings>
     } catch (err) {
         console.error(`OMDB fetch failed for ${imdbId}:`, err);
 
-        // Fallback: return empty ratings
-        return { imdb: 0, rottenTomatoes: 0, metacritic: 0 };
+        // Rethrow, so the caller marks the movie for retry. Empty ratings would look like
+        // "this film has no ratings" and hide it (isListable), emptying the page in an outage.
+        throw err;
     }
 }

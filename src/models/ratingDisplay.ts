@@ -15,6 +15,15 @@ export function hasAnyRating(ratings: Rating): boolean {
     return hasRating(ratings.imdb) || hasRating(ratings.rottenTomatoes) || hasRating(ratings.metacritic);
 }
 
+/**
+ * Whether a trending film belongs in the list: it has a score, or its ratings could not be
+ * fetched yet (retryNeeded) and are retried on the next load. Only films that OMDb answered
+ * for without any score are left out, so an OMDb outage does not empty the front page.
+ */
+export function isListable(movie: { ratings: Rating; retryNeeded?: boolean }): boolean {
+    return hasAnyRating(movie.ratings) || Boolean(movie.retryNeeded);
+}
+
 /** Shown instead of a number when a rating is missing. */
 export const MISSING_RATING = '–';
 

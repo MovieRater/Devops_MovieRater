@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareRatings, formatRating, hasAnyRating, hasRating, ratingColor } from '@/models/ratingDisplay';
+import { compareRatings, formatRating, hasAnyRating, hasRating, isListable, ratingColor } from '@/models/ratingDisplay';
 
 describe('ratingDisplay', () => {
   it('treats 0 as a missing rating', () => {
@@ -11,6 +11,13 @@ describe('ratingDisplay', () => {
     expect(hasAnyRating({ imdb: 0, rottenTomatoes: 0, metacritic: 0 })).toBe(false);
     expect(hasAnyRating({ imdb: 0, rottenTomatoes: 0, metacritic: 55 })).toBe(true);
     expect(hasAnyRating({ imdb: 6.1, rottenTomatoes: 0, metacritic: 0 })).toBe(true);
+  });
+
+  it('lists films with a score or with ratings still to be retried, not films without any', () => {
+    const none = { imdb: 0, rottenTomatoes: 0, metacritic: 0 };
+    expect(isListable({ ratings: none })).toBe(false);
+    expect(isListable({ ratings: none, retryNeeded: true })).toBe(true);
+    expect(isListable({ ratings: { ...none, imdb: 6 } })).toBe(true);
   });
 
   it('shows a dash instead of 0 for every source', () => {

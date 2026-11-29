@@ -3,7 +3,7 @@
 # Only Docker and HTTP are mocked; script state, permissions, locks and traps are real.
 set -Eeuo pipefail
 umask 077
-repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 suite="$(mktemp -d)"
 trap 'rm -rf -- "$suite"' EXIT
 mkdir "$suite/bin"
