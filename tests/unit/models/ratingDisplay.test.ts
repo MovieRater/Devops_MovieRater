@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { compareRatings, formatRating, hasRating, ratingColor } from '@/models/ratingDisplay';
+import { compareRatings, formatRating, hasAnyRating, hasRating, ratingColor } from '@/models/ratingDisplay';
 
 describe('ratingDisplay', () => {
   it('treats 0 as a missing rating', () => {
     expect(hasRating(0)).toBe(false);
     expect(hasRating(6.4)).toBe(true);
+  });
+
+  it('knows when a film has no score from any source', () => {
+    expect(hasAnyRating({ imdb: 0, rottenTomatoes: 0, metacritic: 0 })).toBe(false);
+    expect(hasAnyRating({ imdb: 0, rottenTomatoes: 0, metacritic: 55 })).toBe(true);
+    expect(hasAnyRating({ imdb: 6.1, rottenTomatoes: 0, metacritic: 0 })).toBe(true);
   });
 
   it('shows a dash instead of 0 for every source', () => {
