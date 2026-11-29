@@ -6,27 +6,12 @@ import { MetacriticLogo } from '../components/logos/MetacriticLogo';
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from '../ui/dialog';
 import { useState, useEffect } from 'react';
 import { Movie, EnabledRatings } from '../../models/movie';
+import { formatRating, ratingColor } from '../../models/ratingDisplay';
 
 interface MovieDetailsProps {
   movie: Movie;
   onBack: () => void;
   enabledRatings?: EnabledRatings;
-}
-
-function getRatingColor(value: number, platform: 'imdb' | 'rt' | 'metacritic') {
-  if (platform === 'imdb') {
-    if (value >= 7) return { text: 'text-green-400' };
-    if (value >= 5) return { text: 'text-yellow-400' };
-    return { text: 'text-red-400' };
-  } else if (platform === 'rt') {
-    if (value >= 60) return { text: 'text-green-400' };
-    if (value >= 40) return { text: 'text-yellow-400' };
-    return { text: 'text-red-400' };
-  } else {
-    if (value >= 61) return { text: 'text-green-400' };
-    if (value >= 40) return { text: 'text-yellow-400' };
-    return { text: 'text-red-400' };
-  }
 }
 
 export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetailsProps) {
@@ -37,10 +22,7 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
     setFullMovie(movie);
   }, [movie]);
 
-  const imdbRating = fullMovie.ratings.imdb.toFixed(1);
-  const imdbColor = getRatingColor(fullMovie.ratings.imdb, 'imdb');
-  const rtColor = getRatingColor(fullMovie.ratings.rottenTomatoes, 'rt');
-  const metacriticColor = getRatingColor(fullMovie.ratings.metacritic, 'metacritic');
+  const { imdb, rottenTomatoes, metacritic } = fullMovie.ratings;
 
   const ratingsToShow = enabledRatings || { imdb: true, rottenTomatoes: true, metacritic: true };
 
@@ -155,7 +137,7 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
                     <div className="flex items-center gap-3">
                       <ImdbLogo className="w-14 h-14 flex-shrink-0" />
                       <div>
-                        <div className={`text-3xl font-semibold ${imdbColor.text}`}>{imdbRating}</div>
+                        <div className={`text-3xl font-semibold ${ratingColor(imdb, 'imdb')}`}>{formatRating(imdb, 'imdb')}</div>
                         <div className="text-xs text-muted-foreground">out of 10</div>
                       </div>
                     </div>
@@ -164,7 +146,7 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
                     <div className="flex items-center gap-3">
                       <RottenTomatoesLogo className="w-14 h-14 flex-shrink-0" />
                       <div>
-                        <div className={`text-3xl font-semibold ${rtColor.text}`}>{fullMovie.ratings.rottenTomatoes}%</div>
+                        <div className={`text-3xl font-semibold ${ratingColor(rottenTomatoes, 'rottenTomatoes')}`}>{formatRating(rottenTomatoes, 'rottenTomatoes')}</div>
                         <div className="text-xs text-muted-foreground">Tomatometer</div>
                       </div>
                     </div>
@@ -173,7 +155,7 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
                     <div className="flex items-center gap-3">
                       <MetacriticLogo className="w-12 h-12 flex-shrink-0" />
                       <div>
-                        <div className={`text-3xl font-semibold ${metacriticColor.text}`}>{fullMovie.ratings.metacritic}</div>
+                        <div className={`text-3xl font-semibold ${ratingColor(metacritic, 'metacritic')}`}>{formatRating(metacritic, 'metacritic')}</div>
                         <div className="text-xs text-muted-foreground">Metascore</div>
                       </div>
                     </div>

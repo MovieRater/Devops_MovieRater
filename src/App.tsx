@@ -12,6 +12,7 @@ import { SearchDropdown} from "@/views/components/SearchDropdown";
 import { useDisplayPrefsStore } from './controllers/useDisplayPrefsStore';
 import { useSyncPreferences } from './controllers/useSyncPreferences';
 import { useSyncReactions } from './controllers/useReactions';
+import { compareRatings } from './models/ratingDisplay';
 
 
 
@@ -156,14 +157,10 @@ export default function App() {
 
       switch (filters.sortBy) {
         case 'imdb':
-          comparison = a.ratings.imdb - b.ratings.imdb;
-          break;
         case 'rottenTomatoes':
-          comparison = a.ratings.rottenTomatoes - b.ratings.rottenTomatoes;
-          break;
         case 'metacritic':
-          comparison = a.ratings.metacritic - b.ratings.metacritic;
-          break;
+          // Already ordered, and films without that rating go last either way.
+          return compareRatings(a.ratings[filters.sortBy], b.ratings[filters.sortBy], filters.sortOrder);
         case 'year':
           comparison = a.year - b.year;
           break;
