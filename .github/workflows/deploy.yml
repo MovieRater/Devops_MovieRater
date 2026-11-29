@@ -46,6 +46,7 @@ jobs:
       cancel-in-progress: false
     env:
       DOCKER_SMOKE_CONTAINER: movierater-deploy-${{ github.run_id }}-${{ github.run_attempt }}
+      DOCKER_SMOKE_API_CONTAINER: movierater-deploy-api-${{ github.run_id }}-${{ github.run_attempt }}
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
       DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
@@ -107,11 +108,18 @@ jobs:
           APPROVED_IMAGE: ${{ steps.approved.outputs.image_ref }}
         run: node scripts/docker-smoke.mjs "$APPROVED_IMAGE"
 
+      - name: Recheck the approved API container before deployment
+        if: steps.approved.outputs.skip != 'true' && steps.approved.outputs.api_image_ref != ''
+        env:
+          APPROVED_API_IMAGE: ${{ steps.approved.outputs.api_image_ref }}
+        run: node scripts/docker-smoke-api.mjs "$APPROVED_API_IMAGE"
+
       - name: Scan approved image and dependencies
         if: steps.approved.outputs.skip != 'true'
         uses: ./.github/actions/scan
         with:
           image: ${{ steps.approved.outputs.image_ref }}
+          api-image: ${{ steps.approved.outputs.api_image_ref }}
           source: approved-release
 
       - name: Recheck automatic deployment is still current before SSH
@@ -147,4 +155,4 @@ jobs:
 
       - name: Clean up test container
         if: always()
-        run: docker rm --force "$DOCKER_SMOKE_CONTAINER" 2>/dev/null || true
+        run: docker rm --force "$DOCKER_SMOKE_CONTAINER" "$DOCKER_SMOKE_API_CONTAINER" 2>/dev/null || true

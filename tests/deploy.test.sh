@@ -10,6 +10,9 @@ mkdir "$suite/bin"
 export TEST_IMAGE_A="ghcr.io/movierater/devops_movierater@sha256:$(printf 'a%.0s' {1..64})"
 export TEST_IMAGE_B="ghcr.io/movierater/devops_movierater@sha256:$(printf 'b%.0s' {1..64})"
 export TEST_IMAGE_C="ghcr.io/movierater/devops_movierater@sha256:$(printf 'c%.0s' {1..64})"
+export TEST_API_A="ghcr.io/movierater/devops_movierater@sha256:$(printf 'e%.0s' {1..64})"
+export TEST_API_B="ghcr.io/movierater/devops_movierater@sha256:$(printf 'f%.0s' {1..64})"
+export TEST_API_C="ghcr.io/movierater/devops_movierater@sha256:$(printf '0%.0s' {1..64})"
 export TEST_REV_A="$(printf '1%.0s' {1..40})"
 export TEST_REV_B="$(printf '2%.0s' {1..40})"
 export TEST_REV_C="$(printf '3%.0s' {1..40})"
@@ -18,32 +21,45 @@ export PATH="$suite/bin:$PATH"
 cat > "$suite/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s | image=%s\n' "$*" "${MOVIERATER_IMAGE:-}" >> "$MOCK_ROOT/trace"
+printf '%s | image=%s api=%s\n' "$*" "${MOVIERATER_IMAGE:-}" "${MOVIERATER_API_IMAGE:-}" >> "$MOCK_ROOT/trace"
 fault() { [[ -f "$MOCK_ROOT/$1" && "$(< "$MOCK_ROOT/$1")" == "$2" ]]; }
 revision() {
   case "$1" in
-    "$TEST_IMAGE_A") printf '%s' "$TEST_REV_A" ;;
-    "$TEST_IMAGE_B") printf '%s' "$TEST_REV_B" ;;
-    "$TEST_IMAGE_C") printf '%s' "$TEST_REV_C" ;;
+    "$TEST_IMAGE_A"|"$TEST_API_A") printf '%s' "$TEST_REV_A" ;;
+    "$TEST_IMAGE_B"|"$TEST_API_B") printf '%s' "$TEST_REV_B" ;;
+    "$TEST_IMAGE_C"|"$TEST_API_C") printf '%s' "$TEST_REV_C" ;;
     *) exit 1 ;;
   esac
 }
 if [[ "$1" == compose ]]; then
-  command=''
+  command=''; files=(); previous=''; services_query=false
   for value in "$@"; do
-    case "$value" in config|pull|up|ps|stop|rm) command="$value" ;; esac
+    case "$value" in config|pull|up|ps|stop|rm) command="$value" ;; --services) services_query=true ;; esac
+    [[ "$previous" == -f ]] && files+=("$value")
+    previous="$value"
   done
   case "$command" in
-    config) [[ ! -f "$MOCK_ROOT/fail_config" ]] ;;
-    pull) if fault fail_pull "$MOVIERATER_IMAGE"; then exit 1; fi ;;
+    config)
+      [[ ! -f "$MOCK_ROOT/fail_config" ]]
+      # Like Compose: the services defined across the given files.
+      if [[ "$services_query" == true ]]; then grep -hoE '^  [a-z]+:' "${files[@]}" | tr -d ' :' | sort -u; fi
+      ;;
+    pull)
+      if [[ "${@: -1}" == api ]]; then if fault fail_pull "$MOVIERATER_API_IMAGE"; then exit 1; fi
+      elif fault fail_pull "$MOVIERATER_IMAGE"; then exit 1; fi ;;
     up)
       printf '%s' "$MOVIERATER_IMAGE" > "$MOCK_ROOT/running"
+      # The API container runs only when the release has the service; --remove-orphans drops it otherwise.
+      if [[ " $* " == *' api '* ]]; then printf '%s' "$MOVIERATER_API_IMAGE" > "$MOCK_ROOT/running-api"; else rm -f "$MOCK_ROOT/running-api"; fi
       if fault terminate_up "$MOVIERATER_IMAGE"; then kill -TERM "$PPID"; sleep 0.2; fi
       if fault fail_up "$MOVIERATER_IMAGE"; then exit 1; fi
       ;;
-    ps) if [[ -s "$MOCK_ROOT/running" ]]; then printf 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n'; fi ;;
+    ps)
+      if [[ "${@: -1}" == api ]]; then
+        if [[ -s "$MOCK_ROOT/running-api" ]]; then printf 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n'; fi
+      elif [[ -s "$MOCK_ROOT/running" ]]; then printf 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n'; fi ;;
     stop) : ;;
-    rm) rm -f "$MOCK_ROOT/running" ;;
+    rm) rm -f "$MOCK_ROOT/running"; if [[ " $* " == *' api '* ]]; then rm -f "$MOCK_ROOT/running-api"; fi ;;
     *) exit 1 ;;
   esac
 elif [[ "$1" == image && "$2" == inspect ]]; then
@@ -56,7 +72,7 @@ elif [[ "$1" == image && "$2" == inspect ]]; then
     *) exit 1 ;;
   esac
 elif [[ "$1" == inspect ]]; then
-  image="$(< "$MOCK_ROOT/running")"
+  if [[ "$2" == e* ]]; then image="$(< "$MOCK_ROOT/running-api")"; else image="$(< "$MOCK_ROOT/running")"; fi
   case "${@: -1}" in
     '{{.Image}}')
       if fault fail_identity "$image"; then printf 'sha256:%064d\n' 0; else printf 'sha256:%s\n' "${image##*:}"; fi ;;
@@ -89,6 +105,9 @@ image="$(< "$MOCK_ROOT/running")"
 fault() { [[ -f "$MOCK_ROOT/$1" && "$(< "$MOCK_ROOT/$1")" == "$image" ]]; }
 mime='text/html'
 case "$url" in
+  */api/health)
+    if fault fail_api; then exit 22; fi
+    printf 'OK\n' > "$output"; mime='text/plain' ;;
   */health) printf 'OK\n' > "$output"; mime='text/plain' ;;
   */assets/*.js)
     if fault fail_asset; then exit 22; fi
@@ -122,14 +141,29 @@ new_case() {
     mkdir -p "$case_root/releases/$revision"
     cp "$repo/docker-compose.prod.yml" "$repo/docker-compose.https.yml" "$repo/Caddyfile" "$case_root/releases/$revision/"
   done
+  # The release record deploy-remote.mjs stages beside each release, with its API digest.
+  local revision api
+  for revision in "$TEST_REV_A" "$TEST_REV_B" "$TEST_REV_C"; do
+    case "$revision" in "$TEST_REV_A") api="$TEST_API_A" ;; "$TEST_REV_B") api="$TEST_API_B" ;; *) api="$TEST_API_C" ;; esac
+    printf '{\n  "schema": 1,\n  "revision": "%s",\n  "api_image_ref": "%s",\n  "run_id": "1"\n}\n' "$revision" "$api" \
+      > "$case_root/releases/$revision/release.json"
+  done
   printf 'HTTP_PORT=8080\nMOVIERATER_HTTPS=false\nDEPLOY_TIMEOUT=30\n' > "$case_root/.env.server"
   chmod 600 "$case_root/.env.server"
+}
+
+# A release from before the API service: its compose file has only the frontend.
+strip_api() {
+  sed -i '/^  # The taste API/,$d' "$case_root/releases/$1/docker-compose.prod.yml"
+  sed -i '/api_image_ref/d' "$case_root/releases/$1/release.json"
+  ! grep -q '^  api:' "$case_root/releases/$1/docker-compose.prod.yml"
 }
 
 state() {
   printf 'CURRENT_IMAGE=%s\nCURRENT_REVISION=%s\nPREVIOUS_IMAGE=%s\nPREVIOUS_REVISION=%s\n' "$1" "$2" "${3:-}" "${4:-}" > "$case_root/.deploy-state/release.env"
   chmod 600 "$case_root/.deploy-state/release.env"
   printf '%s' "$1" > "$case_root/running"
+  case "$2" in "$TEST_REV_A") printf '%s' "$TEST_API_A" ;; "$TEST_REV_B") printf '%s' "$TEST_API_B" ;; *) printf '%s' "$TEST_API_C" ;; esac > "$case_root/running-api"
 }
 expect_state() {
   local image="$1" previous="${2:-}"
@@ -155,7 +189,53 @@ new_case
 run 0 deploy "$TEST_IMAGE_A" "$TEST_REV_A"
 expect_state "$TEST_IMAGE_A"
 grep -q 'JavaScript, CSS' "$case_root/output"
+grep -Eq " up .*--remove-orphans frontend api \\| image=$TEST_IMAGE_A api=$TEST_API_A" "$case_root/trace"
+[[ "$(< "$case_root/running-api")" == "$TEST_API_A" ]]
+grep -q 'curl http://127.0.0.1:8080/api/health' "$case_root/trace"
+[[ "$(stat -c %a "$case_root/secrets")" == 700 ]]
 pass 'fresh deployment commits only a fully verified immutable image'
+
+new_case; strip_api "$TEST_REV_A"; state "$TEST_IMAGE_A" "$TEST_REV_A"
+run 0 deploy "$TEST_IMAGE_B" "$TEST_REV_B"
+expect_state "$TEST_IMAGE_B" "$TEST_IMAGE_A"
+run 0 rollback "$TEST_IMAGE_A" "$TEST_REV_A"
+expect_state "$TEST_IMAGE_A" "$TEST_IMAGE_B"
+grep -Eq ' up .*--remove-orphans frontend \| image=.*a{64} api=$' "$case_root/trace"
+[[ ! -e "$case_root/running-api" ]]
+pass 'releases from before the API still validate, deploy over and roll back'
+
+for fault in fail_pull fail_digest fail_revision; do
+  new_case; state "$TEST_IMAGE_A" "$TEST_REV_A"
+  printf '%s' "$TEST_API_B" > "$case_root/$fault"
+  run fail deploy "$TEST_IMAGE_B" "$TEST_REV_B"
+  expect_state "$TEST_IMAGE_A"
+  ! grep -E ' up .*image=.*sha256:b{64}' "$case_root/trace"
+  pass "API $fault rejects the release before anything is replaced"
+done
+
+new_case; state "$TEST_IMAGE_A" "$TEST_REV_A"
+sed -i "s|$TEST_API_B|ghcr.io/evil/api@sha256:$(printf 'f%.0s' {1..64})|" "$case_root/releases/$TEST_REV_B/release.json"
+run fail deploy "$TEST_IMAGE_B" "$TEST_REV_B"
+expect_state "$TEST_IMAGE_A"
+grep -q 'not an allowlisted immutable digest' "$case_root/output"
+! grep -q ' up ' "$case_root/trace"
+pass 'a foreign API image in the release record is refused before Docker starts anything'
+
+new_case; state "$TEST_IMAGE_A" "$TEST_REV_A" "" ""
+printf '%s' "$TEST_API_B" > "$case_root/fail_identity"
+run fail deploy "$TEST_IMAGE_B" "$TEST_REV_B"
+expect_state "$TEST_IMAGE_A"
+[[ "$(< "$case_root/running-api")" == "$TEST_API_A" ]]
+grep -q 'Rollback health and image checks passed' "$case_root/output"
+pass 'a wrong API container identity rolls both containers back'
+
+new_case; mkdir -m 700 "$case_root/secrets"
+printf 'not-a-real-key' > "$case_root/secrets/anthropic_api_key"; chmod 644 "$case_root/secrets/anthropic_api_key"
+run fail deploy "$TEST_IMAGE_A" "$TEST_REV_A"
+grep -q 'chmod 600' "$case_root/output"
+! grep -q 'not-a-real-key' "$case_root/output"
+[[ ! -s "$case_root/trace" ]]
+pass 'a readable API key file is rejected before contacting Docker'
 
 new_case; state "$TEST_IMAGE_A" "$TEST_REV_A"
 run 0 deploy "$TEST_IMAGE_B" "$TEST_REV_B"
@@ -164,7 +244,7 @@ run 0 rollback "$TEST_IMAGE_A" "$TEST_REV_A"
 expect_state "$TEST_IMAGE_A" "$TEST_IMAGE_B"
 pass 'successful deployment and guarded rollback update image and configuration revision'
 
-for fault in fail_up fail_asset fail_identity stale_html fail_mime; do
+for fault in fail_up fail_asset fail_identity stale_html fail_mime fail_api; do
   new_case; state "$TEST_IMAGE_A" "$TEST_REV_A"
   cp "$case_root/.deploy-state/release.env" "$case_root/before"
   printf '%s' "$TEST_IMAGE_B" > "$case_root/$fault"

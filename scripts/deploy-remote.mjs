@@ -126,7 +126,7 @@ function imageFile(image, path) {
   ]));
 }
 
-async function publicCheck(url, image) {
+async function publicCheck(url, image, hasApi) {
   const expected = imageFile(image, '/index.html');
   const assets = [...expected.toString('utf8').matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map((match) => match[1]);
   assert(assets.length, 'Approved frontend contains no assets');
@@ -136,12 +136,18 @@ async function publicCheck(url, image) {
       const health = await fetch(`${url}/health`, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
       assert.equal(health.status, 200);
       assert.equal((await health.text()).trim(), 'OK');
+      if (hasApi) {
+        // Through the public frontend, so the nginx forwarding to the API container is covered.
+        const api = await fetch(`${url}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+        assert.equal(api.status, 200, 'Production API health failed');
+        assert.equal((await api.text()).trim(), 'OK');
+      }
       for (const [path, bytes] of files) {
         const response = await fetch(`${url}${path}`, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
         assert.equal(response.status, 200, `Production HTTP failed: ${path}`);
         assert.equal(hash(Buffer.from(await response.arrayBuffer())), hash(bytes), `Production serves a different release: ${path}`);
       }
-      console.log('Production HTTPS health, frontend and exact approved assets passed.');
+      console.log(`Production HTTPS health, ${hasApi ? 'API health, ' : ''}frontend and exact approved assets passed.`);
       return;
     } catch (error) {
       if (attempt === 11) throw error;
@@ -154,6 +160,9 @@ async function apply() {
   const { root, url } = configuration();
   const approval = JSON.parse(readFileSync('approved-release.json', 'utf8'));
   assert(imagePattern.test(approval.image_ref) && revisionPattern.test(approval.revision), 'Invalid approved release');
+  // deploy.sh reads the API digest from the staged release.json; releases from before the API have none.
+  const hasApi = approval.api_image_ref !== undefined;
+  if (hasApi) assert(imagePattern.test(approval.api_image_ref), 'Invalid approved API image');
   const operation = process.env.DEPLOY_OPERATION || 'deploy';
   assert(['deploy', 'rollback'].includes(operation), 'Unsupported deployment operation');
   stage(root, approval);
@@ -161,7 +170,7 @@ async function apply() {
   const invoke = (action) => ssh(`MOVIERATER_ROOT=${quote(root)} bash ${quote(entrypoint)} ${action} ${quote(approval.image_ref)} ${quote(approval.revision)}`);
   console.log(invoke(operation));
   try {
-    await publicCheck(url, approval.image_ref);
+    await publicCheck(url, approval.image_ref, hasApi);
   } catch (error) {
     console.error('Production HTTPS validation failed; rejecting this exact release.');
     try { console.log(invoke('reject')); }

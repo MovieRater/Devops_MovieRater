@@ -112,3 +112,50 @@ test('a Staging release is checked against the Staging branch, not main', () => 
     assert(!urls.some((url) => url.endsWith('/git/ref/heads/main') || url.endsWith('...main')));
   } finally { f.cleanup(); }
 });
+
+test('the release record binds the tested API image to its own digest', () => {
+  const f = fixture();
+  try {
+    const result = f.run('./release.mjs', 'record');
+    assert.equal(result.status, 0, result.stderr);
+    const approval = JSON.parse(readFileSync(join(f.directory, 'release.json'), 'utf8'));
+    assert.equal(approval.api_image_ref, image);
+    assert.match(result.stdout, /api_image_ref: ghcr\.io\/movierater\/devops_movierater@sha256:/);
+    const docker = f.events().filter((event) => event.program === 'docker').map((event) => event.args.join(' '));
+    assert(docker.includes(`image inspect movierater-api-ci:${revision}`));
+    assert(f.events().some((event) => event.url?.endsWith(`/manifests/sha-${revision}-api`)));
+  } finally { f.cleanup(); }
+});
+
+test('a release with an API image has it verified; one from before the API still resolves', () => {
+  const initial = fixture();
+  const withApi = { ...initial.approval, api_image_ref: image };
+  initial.cleanup();
+  const f = fixture({ approvalText: JSON.stringify(withApi) });
+  try {
+    const result = f.run('./release.mjs', 'resolve');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`api_image_ref: ${image.replaceAll('.', '\\.')}`));
+    assert(f.events().some((event) => event.url?.endsWith(`/manifests/sha-${revision}-api`)));
+  } finally { f.cleanup(); }
+
+  const legacy = fixture();
+  try {
+    const result = legacy.run('./release.mjs', 'resolve');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /api_image_ref: $/m);
+    assert(!legacy.events().some((event) => event.url?.includes('-api')));
+  } finally { legacy.cleanup(); }
+});
+
+test('a foreign or changed API image digest cannot be approved', () => {
+  for (const apiImage of ['ghcr.io/evil/repo@sha256:' + 'a'.repeat(64),
+    'ghcr.io/movierater/devops_movierater@sha256:' + 'c'.repeat(64), 'ghcr.io/movierater/devops_movierater:latest']) {
+    const initial = fixture();
+    const changed = { ...initial.approval, api_image_ref: apiImage };
+    initial.cleanup();
+    const f = fixture({ approvalText: JSON.stringify(changed) });
+    try { rejected(f.run('./release.mjs', 'resolve')); }
+    finally { f.cleanup(); }
+  }
+});

@@ -59,14 +59,51 @@ release_directory() {
   printf '%s\n' "$resolved"
 }
 
+# The API image digest of a release, from the release record that deploy-remote.mjs staged with it.
+# Empty for releases from before the API; anything else must be an exact allowlisted digest.
+release_api_image() {
+  local release="$1" record line value
+  record="$release/release.json"
+  [[ -e "$record" || -L "$record" ]] || return 0
+  trusted_config "$record" || { error 'Release record has unsafe permissions or ownership.'; return 1; }
+  line="$(grep -E '^[[:space:]]*"api_image_ref":' "$record")" || return 0
+  [[ "$line" =~ ^[[:space:]]*\"api_image_ref\":[[:space:]]*\"([^\"]*)\",?$ ]] || { error 'Release API image is malformed.'; return 1; }
+  value="${BASH_REMATCH[1]}"
+  valid_image "$value" || { error 'Release API image is not an allowlisted immutable digest.'; return 1; }
+  printf '%s\n' "$value"
+}
+
 compose() {
-  local image="$1" revision="$2" release
+  local image="$1" revision="$2" release api_image
   shift 2
   release="$(release_directory "$revision")" || return 1
+  api_image="$(release_api_image "$release")" || return 1
   local -a args=(compose --project-name "$project_name" --project-directory "$release"
     --env-file "$deploy_root/.env.server" -f "$release/docker-compose.prod.yml")
   if [[ "$https_enabled" == true ]]; then args+=(-f "$release/docker-compose.https.yml"); fi
-  MOVIERATER_IMAGE="$image" docker "${args[@]}" "$@"
+  MOVIERATER_IMAGE="$image" MOVIERATER_API_IMAGE="$api_image" docker "${args[@]}" "$@"
+}
+
+# Pulls the API image of a release and checks its revision label and registry digest.
+pull_api() {
+  local image="$1" revision="$2" api_image release image_revision digests
+  release="$(release_directory "$revision")" || return 1
+  api_image="$(release_api_image "$release")" || return 1
+  [[ -n "$api_image" ]] || { error 'Release defines an API service but no API image.'; return 1; }
+  compose "$image" "$revision" pull api >/dev/null 2>&1 || { error 'Approved API image could not be pulled.'; return 1; }
+  image_revision="$(docker image inspect "$api_image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null)" || return 1
+  digests="$(docker image inspect "$api_image" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null)" || return 1
+  [[ "$image_revision" == "$revision" ]] && grep -Fxq "$api_image" <<< "$digests" || {
+    error 'Pulled API image revision or digest is incorrect.'; return 1;
+  }
+}
+
+# Releases from before the API have only the frontend; both kinds must deploy and roll back.
+app_services() {
+  local services
+  services="$(compose "$1" "$2" config --services 2>/dev/null)" || return 1
+  printf 'frontend\n'
+  if grep -Fxq api <<< "$services"; then printf 'api\n'; fi
 }
 
 fetch() {
@@ -118,6 +155,28 @@ validate_running() {
       fetch "$base" "$asset" "$work_dir/asset" 'text/css' || return 1
     fi
   done < "$work_dir/assets"
+  local services
+  services="$(app_services "$image" "$revision")" || return 1
+  if grep -Fxq api <<< "$services"; then validate_api "$image" "$revision" "$base" || return 1; fi
+}
+
+validate_api() {
+  local image="$1" revision="$2" base="$3" container actual_id health expected_id api_image release
+  release="$(release_directory "$revision")" || return 1
+  api_image="$(release_api_image "$release")" || return 1
+  [[ -n "$api_image" ]] || { error 'Release defines an API service but no API image.'; return 1; }
+  expected_id="$(docker image inspect "$api_image" --format '{{.Id}}' 2>/dev/null)" || return 1
+  [[ "$expected_id" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+  container="$(compose "$image" "$revision" ps -q api 2>/dev/null)" || return 1
+  [[ "$container" =~ ^[a-f0-9]{12,64}$ ]] || { error 'Exactly one API container is required.'; return 1; }
+  actual_id="$(docker inspect "$container" --format '{{.Image}}' 2>/dev/null)" || return 1
+  health="$(docker inspect "$container" --format '{{.State.Running}} {{.State.Health.Status}}' 2>/dev/null)" || return 1
+  [[ "$actual_id" == "$expected_id" && "$health" == 'true healthy' ]] || {
+    error 'API image or health does not match the approved release.'; return 1;
+  }
+  # Through the frontend, so the nginx forwarding to the API is checked too.
+  fetch "$base" /api/health "$work_dir/api-health" 'text/plain' || return 1
+  [[ "$(< "$work_dir/api-health")" == OK ]] || { error 'API health endpoint failed.'; return 1; }
 }
 
 activate() {
@@ -130,10 +189,14 @@ activate() {
   [[ "$image_revision" == "$revision" ]] && grep -Fxq "$image" <<< "$digests" || {
     error 'Pulled image revision or digest is incorrect.'; return 1;
   }
+  local -a services
+  mapfile -t services < <(app_services "$image" "$revision")
+  [[ ${#services[@]} -gt 0 ]] || { error 'Unable to read the release services.'; return 1; }
+  if [[ " ${services[*]} " == *' api '* ]]; then pull_api "$image" "$revision" || return 1; fi
   changed=true
-  local -a services=(frontend)
   if [[ "$https_enabled" == true ]]; then services+=(proxy); fi
-  compose "$image" "$revision" up --detach --wait --wait-timeout "$deploy_timeout" "${services[@]}" >/dev/null 2>&1 || {
+  # --remove-orphans: rolling back to a release without the API also stops the API.
+  compose "$image" "$revision" up --detach --wait --wait-timeout "$deploy_timeout" --remove-orphans "${services[@]}" >/dev/null 2>&1 || {
     error 'Compose startup or healthcheck failed.'; return 1;
   }
   validate_running "$image" "$revision"
@@ -157,8 +220,11 @@ abort_deployment() {
         error 'AUTOMATIC ROLLBACK FAILED. Manual recovery is required; known release state is preserved.'
       fi
     else
-      compose "$target_image" "$target_revision" stop frontend >/dev/null 2>&1
-      compose "$target_image" "$target_revision" rm --force frontend >/dev/null 2>&1
+      local -a failed_services
+      mapfile -t failed_services < <(app_services "$target_image" "$target_revision")
+      (( ${#failed_services[@]} )) || failed_services=(frontend)
+      compose "$target_image" "$target_revision" stop "${failed_services[@]}" >/dev/null 2>&1
+      compose "$target_image" "$target_revision" rm --force "${failed_services[@]}" >/dev/null 2>&1
       error 'First deployment failed; failed frontend removed. Proxy certificates and volumes are preserved.'
     fi
   fi
@@ -222,6 +288,19 @@ if [[ "$https_enabled" == true ]]; then
 fi
 export HTTP_PORT MOVIERATER_DOMAIN ACME_EMAIL
 
+# Backend secrets live in their own directory, mounted read-only into the API service only.
+# A missing key is allowed: the API then answers its AI routes with 503.
+secrets_dir="$deploy_root/secrets"
+[[ ! -L "$secrets_dir" ]] || die 'Secrets directory must not be a symlink.'
+mkdir -p -- "$secrets_dir"
+[[ "$(stat -c '%u' -- "$secrets_dir")" == "$(id -u)" ]] || die 'Secrets directory has the wrong owner.'
+chmod 700 -- "$secrets_dir"
+if [[ -e "$secrets_dir/anthropic_api_key" || -L "$secrets_dir/anthropic_api_key" ]]; then
+  private_file "$secrets_dir/anthropic_api_key" || die 'secrets/anthropic_api_key must be a regular file owned by the deployment user. Use chmod 600.'
+fi
+MOVIERATER_UID="$(id -u)"; MOVIERATER_GID="$(id -g)"; MOVIERATER_SECRETS="$secrets_dir"
+export MOVIERATER_UID MOVIERATER_GID MOVIERATER_SECRETS
+
 state_dir="$deploy_root/.deploy-state"
 [[ ! -L "$state_dir" ]] || die 'State directory must not be a symlink.'
 mkdir -p -- "$state_dir"
@@ -259,8 +338,10 @@ fi
 if [[ "$action" == reject ]]; then
   [[ "$target_image" == "$current_image" && "$target_revision" == "$current_revision" ]] || die 'Rejected release no longer matches the locked current release; refusing to change a newer deployment.'
   if [[ -z "$previous_image" ]]; then
-    compose "$current_image" "$current_revision" stop frontend >/dev/null 2>&1 || die 'Unable to stop the rejected frontend.'
-    compose "$current_image" "$current_revision" rm --force frontend >/dev/null 2>&1 || die 'Unable to remove the rejected frontend.'
+    mapfile -t rejected_services < <(app_services "$current_image" "$current_revision")
+    (( ${#rejected_services[@]} )) || die 'Unable to read the rejected release services.'
+    compose "$current_image" "$current_revision" stop "${rejected_services[@]}" >/dev/null 2>&1 || die 'Unable to stop the rejected frontend.'
+    compose "$current_image" "$current_revision" rm --force "${rejected_services[@]}" >/dev/null 2>&1 || die 'Unable to remove the rejected frontend.'
     rm -f -- "$state_file"
     printf 'Rejected first release removed; certificates and proxy volumes preserved.\n'
     exit 0
@@ -274,6 +355,8 @@ elif [[ "$action" == rollback ]]; then
   target_image="$previous_image"; target_revision="$previous_revision"
 fi
 release_directory "$target_revision" >/dev/null || die 'Target release files are incomplete or not in the expected immutable release directory.'
+# Checked on its own first, so the reason reaches the log instead of a silenced Compose error.
+release_api_image "$(release_directory "$target_revision")" >/dev/null || die 'Target release record is invalid.'
 work_dir="$(mktemp -d "$state_dir/check.XXXXXX")"
 compose "$target_image" "$target_revision" config --quiet >/dev/null 2>&1 || die 'Target Compose configuration is invalid.'
 if [[ -n "$current_image" ]]; then
