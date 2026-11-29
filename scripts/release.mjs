@@ -86,14 +86,24 @@ async function record() {
   const pulled = inspect(imageRef);
   assert.equal(pulled.Id, local.Id, 'Pulled image differs from the tested image');
   checkImage(pulled, revision, imageRef);
+  // The API image (Dockerfile.api) is verified the same way and recorded beside the frontend.
+  const localApi = inspect(`movierater-api-ci:${revision}`);
+  const remoteApi = await manifest(`sha-${revision}-api`);
+  assert.equal(remoteApi.configDigest, localApi.Id, 'Published API bytes differ from the image tested in CI');
+  const apiImageRef = `${imageName}@${remoteApi.digest}`;
+  command('docker', ['pull', apiImageRef]);
+  const pulledApi = inspect(apiImageRef);
+  assert.equal(pulledApi.Id, localApi.Id, 'Pulled API image differs from the tested image');
+  checkImage(pulledApi, revision, apiImageRef);
   const files = Object.fromEntries(bundleFiles.map((file) => [file, hash(readFileSync(file))]));
   const approval = {
-    schema: 1, repository, revision, image_ref: imageRef,
+    schema: 1, repository, revision, image_ref: imageRef, api_image_ref: apiImageRef,
     run_id: process.env.GITHUB_RUN_ID, run_attempt: process.env.GITHUB_RUN_ATTEMPT,
     policy: 'all-critical-and-fixable-high', files,
   };
   writeFileSync('release.json', `${JSON.stringify(approval, null, 2)}\n`);
   output('image_ref', imageRef);
+  output('api_image_ref', apiImageRef);
 }
 
 async function readApproval(run, artifact, revision) {
@@ -113,6 +123,10 @@ async function readApproval(run, artifact, revision) {
   assert.equal(artifact.name, `movierater-release-${revision}-${approval.run_attempt}`);
   assert.equal(approval.policy, 'all-critical-and-fixable-high', 'Release lacks the required security approval');
   assert(imagePattern.test(approval.image_ref), 'Release must refer to an allowlisted immutable image');
+  // Releases from before the API have no API image; when present it must be just as exact.
+  if (approval.api_image_ref !== undefined) {
+    assert(imagePattern.test(approval.api_image_ref), 'Release API image must be an allowlisted immutable image');
+  }
   const jobs = await api(`actions/runs/${run.id}/attempts/${approval.run_attempt}/jobs?per_page=100`);
   assert(jobs.jobs.some((job) => job.name === 'Test, scan and publish image' && job.conclusion === 'success'),
     'The publishing job did not finish successfully');
@@ -169,8 +183,17 @@ async function resolve() {
   const image = inspect(approval.image_ref);
   assert.equal(image.Id, remote.configDigest);
   checkImage(image, revision, approval.image_ref);
+  if (approval.api_image_ref) {
+    const remoteApi = await manifest(`sha-${revision}-api`);
+    assert.equal(approval.api_image_ref, `${imageName}@${remoteApi.digest}`, 'API commit tag no longer matches the approved digest');
+    command('docker', ['pull', approval.api_image_ref]);
+    const apiImage = inspect(approval.api_image_ref);
+    assert.equal(apiImage.Id, remoteApi.configDigest);
+    checkImage(apiImage, revision, approval.api_image_ref);
+  }
   writeFileSync('approved-release.json', `${JSON.stringify(approval, null, 2)}\n`);
   output('image_ref', approval.image_ref);
+  output('api_image_ref', approval.api_image_ref || '');
   output('revision', approval.revision);
   output('publish_run_id', approval.run_id);
   output('skip', 'false');

@@ -30,6 +30,8 @@ test('an existing commit image is reused and its commit tag is never pushed agai
     assert.equal(run(f, 'publish', { REUSED: 'true' }).status, 0);
     const commands = f.events().filter((event) => event.program === 'docker').map((event) => event.args);
     assert(commands.some((args) => args[0] === 'pull' && args[1] === `${image}:sha-${revision}`));
+    assert(commands.some((args) => args[0] === 'pull' && args[1] === `${image}:sha-${revision}-api`));
+    assert(commands.some((args) => args[0] === 'tag' && args[2] === `movierater-api-ci:${revision}`));
     assert.deepEqual(commands.filter((args) => args[0] === 'push').map((args) => args[1]), [`${image}:main`, `${image}:latest`]);
   } finally { f.cleanup(); }
 });
@@ -63,13 +65,40 @@ test('a stale main run publishes only its immutable commit tag', () => {
     assert.equal(run(f, 'prepare').status, 0);
     assert.equal(run(f, 'publish', { REUSED: 'false' }).status, 0);
     const pushes = f.events().filter((event) => event.program === 'docker' && event.args[0] === 'push');
-    assert.deepEqual(pushes.map((event) => event.args[1]), [`${image}:sha-${revision}`]);
+    assert.deepEqual(pushes.map((event) => event.args[1]), [`${image}:sha-${revision}`, `${image}:sha-${revision}-api`]);
   } finally { f.cleanup(); }
+});
+
+test('the API image is published under its commit tag only, never a floating tag', () => {
+  const f = fixture({ manifestStatus: 404 });
+  try {
+    assert.equal(run(f, 'prepare').status, 0);
+    assert.equal(run(f, 'publish', { REUSED: 'false' }).status, 0);
+    const pushes = f.events().filter((event) => event.program === 'docker' && event.args[0] === 'push').map((event) => event.args[1]);
+    assert.deepEqual(pushes.filter((tag) => tag.includes('api')), [`${image}:sha-${revision}-api`]);
+    assert(f.events().some((event) => event.program === 'docker' && event.args[0] === 'tag'
+      && event.args[1] === `movierater-api-ci:${revision}` && event.args[2] === `${image}:sha-${revision}-api`));
+  } finally { f.cleanup(); }
+});
+
+test('a half-published commit (only one of frontend and API) is refused, not patched up', () => {
+  for (const missing of [`sha-${revision}`, `sha-${revision}-api`]) {
+    const f = fixture({ manifestStatusByTag: { [missing]: 404 } });
+    try {
+      const result = run(f, 'prepare');
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Only one of the frontend and API commit images exists/);
+      assert(!f.events().some((event) => event.program === 'docker'));
+    } finally { f.cleanup(); }
+  }
 });
 
 test('the Staging branch publishes its own floating tag and never main or latest', () => {
   const staging = { GITHUB_REF: 'refs/heads/Staging', GITHUB_REF_NAME: 'Staging' };
-  for (const [mainRevision, expected] of [[revision, [`sha-${revision}`, 'staging']], ['c'.repeat(40), [`sha-${revision}`]]]) {
+  for (const [mainRevision, expected] of [
+    [revision, [`sha-${revision}`, 'staging', `sha-${revision}-api`]],
+    ['c'.repeat(40), [`sha-${revision}`, `sha-${revision}-api`]],
+  ]) {
     const f = fixture({ manifestStatus: 404, mainRevision });
     try {
       assert.equal(run(f, 'prepare', staging).status, 0);
@@ -84,8 +113,8 @@ test('the Staging branch publishes its own floating tag and never main or latest
 
 test('stable releases get major/minor aliases and prereleases keep their exact version', () => {
   for (const [version, suffixes] of [
-    ['v1.2.3', [`sha-${revision}`, 'v1.2.3', '1.2.3', '1.2', '1']],
-    ['v1.2.3-beta.1', [`sha-${revision}`, 'v1.2.3-beta.1', '1.2.3-beta.1']],
+    ['v1.2.3', [`sha-${revision}`, 'v1.2.3', '1.2.3', '1.2', '1', `sha-${revision}-api`]],
+    ['v1.2.3-beta.1', [`sha-${revision}`, 'v1.2.3-beta.1', '1.2.3-beta.1', `sha-${revision}-api`]],
   ]) {
     const f = fixture({ manifestStatus: 404 });
     const env = { GITHUB_REF: `refs/tags/${version}`, GITHUB_REF_NAME: version };

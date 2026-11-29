@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-ssr
+dist-api
 supabase
 .git
 .gitignore
@@ -25,3 +26,6 @@ README.md
 # Local course material is not part of the frontend build.
 Lektion08.pdf
 .DS_Store
+# Local API keys must never enter a build context.
+claude-api.txt
+*api-key*

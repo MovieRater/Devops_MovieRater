@@ -18,6 +18,7 @@ permissions:
 # Tests and PR builds use public placeholders, never the production database.
 env:
   DOCKER_SMOKE_CONTAINER: movierater-ci-${{ github.run_id }}-${{ github.run_attempt }}
+  DOCKER_SMOKE_API_CONTAINER: movierater-ci-api-${{ github.run_id }}-${{ github.run_attempt }}
   VITE_SUPABASE_URL: https://example.supabase.co
   VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
   VITE_TMDB_API_KEY: ci_placeholder_tmdb_key
@@ -185,6 +186,11 @@ jobs:
         env:
           APPROVED_IMAGE: ${{ steps.release.outputs.image_ref }}
         run: node scripts/docker-smoke.mjs "$APPROVED_IMAGE"
+
+      - name: Test the API image pulled from GHCR
+        env:
+          APPROVED_API_IMAGE: ${{ steps.release.outputs.api_image_ref }}
+        run: node scripts/docker-smoke-api.mjs "$APPROVED_API_IMAGE"
 
       - name: Upload approved release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

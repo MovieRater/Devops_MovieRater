@@ -18,3 +18,26 @@ services:
         max-file: "3"
     mem_limit: 256m
     cpus: 0.50
+
+  # The taste API (Dockerfile.api). nginx in the frontend forwards /api/ here; no host port.
+  # deploy.sh takes its digest from the release record (release.json) of the same revision.
+  api:
+    image: ${MOVIERATER_API_IMAGE:?Sættes af deploy.sh fra release.json}
+    restart: unless-stopped
+    # deploy.sh sets these: the deploy user's IDs, so the API can read the 600 key file.
+    user: "${MOVIERATER_UID:?Sættes af deploy.sh}:${MOVIERATER_GID:?Sættes af deploy.sh}"
+    volumes:
+      - ${MOVIERATER_SECRETS:?Sættes af deploy.sh}:/run/secrets:ro
+    # The published API image already defines its healthcheck.
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 256m
+    cpus: 0.50

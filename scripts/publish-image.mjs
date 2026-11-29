@@ -8,6 +8,10 @@ const image = `ghcr.io/${repository.toLowerCase()}`;
 const revision = process.env.GITHUB_SHA;
 const localImage = `movierater-ci:${revision}`;
 const commitTag = `${image}:sha-${revision}`;
+// The taste API image (Dockerfile.api) lives in the same package under its own commit tag.
+// It gets no floating tags: deployments always select it by digest from the release record.
+const localApiImage = `movierater-api-ci:${revision}`;
+const apiCommitTag = `${commitTag}-api`;
 // Floating tags per release branch; version tags are handled separately.
 const branchTags = { main: ['main', 'latest'], Staging: ['staging'] };
 const branch = Object.keys(branchTags).find((name) => process.env.GITHUB_REF === `refs/heads/${name}`);
@@ -26,7 +30,7 @@ async function request(url, headers) {
   return fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
 }
 
-async function manifestExists() {
+async function manifestExists(tag = `sha-${revision}`) {
   const response = await request(`https://ghcr.io/token?service=ghcr.io&scope=repository:${repository.toLowerCase()}:pull,push`, {
     Authorization: `Basic ${Buffer.from(`${process.env.GITHUB_ACTOR}:${process.env.GH_TOKEN}`).toString('base64')}`,
   });
@@ -34,7 +38,7 @@ async function manifestExists() {
   const { token } = await response.json();
   assert(token, 'GHCR did not return a registry token');
   console.log(`::add-mask::${token}`);
-  const manifest = await request(`https://ghcr.io/v2/${repository.toLowerCase()}/manifests/sha-${revision}`, {
+  const manifest = await request(`https://ghcr.io/v2/${repository.toLowerCase()}/manifests/${tag}`, {
     Authorization: `Bearer ${token}`,
     Accept: 'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json',
   });
@@ -61,10 +65,16 @@ async function prepare() {
     appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
   }
   writeFileSync(tagsFile, JSON.stringify(tags));
-  const reuse = await manifestExists();
+  const frontendExists = await manifestExists();
+  const apiExists = await manifestExists(`sha-${revision}-api`);
+  assert(frontendExists === apiExists,
+    'Only one of the frontend and API commit images exists; push a new commit instead of rerunning this one');
+  const reuse = frontendExists;
   if (reuse) {
     docker('pull', commitTag);
     docker('tag', commitTag, localImage);
+    docker('pull', apiCommitTag);
+    docker('tag', apiCommitTag, localApiImage);
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${reuse}\n`);
 }
@@ -73,7 +83,8 @@ async function publish() {
   const tags = JSON.parse(readFileSync(tagsFile, 'utf8'));
   const reused = process.env.REUSED === 'true';
   if (!reused) {
-    assert(!await manifestExists(), 'Commit image appeared during this run. Rerun to test and reuse it instead of overwriting it');
+    assert(!await manifestExists() && !await manifestExists(`sha-${revision}-api`),
+      'Commit image appeared during this run. Rerun to test and reuse it instead of overwriting it');
   }
   let current = true;
   if (branch) {
@@ -90,9 +101,13 @@ async function publish() {
     docker('tag', localImage, tag);
     docker('push', tag);
   }
+  if (!reused) {
+    docker('tag', localApiImage, apiCommitTag);
+    docker('push', apiCommitTag);
+  }
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-      '## Published MovieRater image', `Commit tag: \`${commitTag}\``,
+      '## Published MovieRater images', `Commit tag: \`${commitTag}\``, `API commit tag: \`${apiCommitTag}\``,
       'The tested image was published without rebuilding.',
       'All CRITICAL and fixable HIGH findings block publication; see the Trivy reports.', '',
     ].join('\n'));

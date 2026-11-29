@@ -50,7 +50,11 @@ globalThis.fetch = async (url) => {
   const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
   if (parsed.hostname === 'ghcr.io') {
     if (parsed.pathname === '/token') return json({ token: 'fixture-token' });
-    if (parsed.pathname.includes('/manifests/')) return new Response(f.manifest, { status: f.manifestStatus || 200, headers: { 'docker-content-digest': f.manifestDigest } });
+    if (parsed.pathname.includes('/manifests/')) {
+      const tag = parsed.pathname.split('/manifests/')[1];
+      const status = f.manifestStatusByTag?.[tag] || f.manifestStatus || 200;
+      return new Response(f.manifest, { status, headers: { 'docker-content-digest': f.manifestDigest } });
+    }
   }
   if (parsed.hostname === 'api.github.com') {
     if (['main', 'Staging'].some((name) => parsed.pathname.endsWith('/git/ref/heads/' + name))) return json({ object: { sha: f.mainRevision } });
@@ -64,6 +68,7 @@ globalThis.fetch = async (url) => {
   if (parsed.hostname === 'movierater.example.test') {
     if (f.scenario === 'public-failure') return new Response('unavailable', { status: 503 });
     if (parsed.pathname === '/health') return new Response('OK');
+    if (parsed.pathname === '/api/health') return f.scenario === 'api-failure' ? new Response('down', { status: 502 }) : new Response('OK');
     return new Response(f.webFiles[parsed.pathname === '/' ? '/index.html' : parsed.pathname] || '', { status: 200 });
   }
   throw new Error('Unexpected network request: ' + parsed.href);

@@ -20,7 +20,8 @@ async function readJson<T>(req: IncomingMessage): Promise<T> {
   }
 }
 
-class HttpError extends Error {
+/** An error with the HTTP status to answer with; anything else becomes 502. */
+export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
@@ -38,7 +39,7 @@ function requireAnswers(body: { answers?: unknown }) {
   }
 }
 
-/** Routes under /api/taste. Connect-style handler, so it plugs into Vite now and a real server later. */
+/** Routes under /api/taste. Connect-style handler: Vite (dev) and server/api (deployed) both mount it. */
 export function tasteController(service: TasteService) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const route = `${req.method} ${req.url?.split('?')[0]}`;

@@ -81,3 +81,44 @@ test('manual rollback only selects an allowlisted previous image and revision', 
   try { rejected(f.run('./deploy-remote.mjs', 'previous')); }
   finally { f.cleanup(); }
 });
+
+function withApi(f) {
+  writeFileSync(join(f.directory, 'approved-release.json'), JSON.stringify({ ...f.approval, api_image_ref: f.approval.image_ref }));
+}
+
+test('a release with an API also needs public API health; one from before the API does not', () => {
+  const f = fixture();
+  try {
+    withApi(f);
+    const result = f.run('./deploy-remote.mjs', 'apply');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /API health, frontend and exact approved assets passed/);
+    assert(f.events().some((event) => event.url === 'https://movierater.example.test/api/health'));
+  } finally { f.cleanup(); }
+
+  const legacy = fixture();
+  try {
+    assert.equal(legacy.run('./deploy-remote.mjs', 'apply').status, 0);
+    assert(!legacy.events().some((event) => event.url?.endsWith('/api/health')));
+  } finally { legacy.cleanup(); }
+});
+
+test('a failing public API rejects the candidate and fails deployment', () => {
+  const f = fixture({ scenario: 'api-failure' });
+  try {
+    withApi(f);
+    rejected(f.run('./deploy-remote.mjs', 'apply'));
+    const commands = f.events().filter((event) => event.program === 'ssh').map((event) => event.args.at(-1));
+    assert(commands.some((command) => command.includes(' reject ')));
+  } finally { f.cleanup(); }
+});
+
+test('an approved release with a foreign API image never reaches the server', () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.directory, 'approved-release.json'),
+      JSON.stringify({ ...f.approval, api_image_ref: 'ghcr.io/evil/repo@sha256:' + 'a'.repeat(64) }));
+    rejected(f.run('./deploy-remote.mjs', 'apply'));
+    assert(!f.events().some((event) => event.program === 'ssh'));
+  } finally { f.cleanup(); }
+});

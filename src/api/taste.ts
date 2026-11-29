@@ -1,14 +1,23 @@
 import type {
   AnchorsResponse, HunchesRequest, HunchesResponse, RecommendationsRequest, RecommendationsResponse,
 } from '@/models/taste';
+import { supabase } from '@/models/supabase';
 
-// Talks to the local taste API (server/ai), served by the Vite dev server.
+// Talks to the taste API: the Vite dev server locally (server/ai), the API service when deployed
+// (server/api). The deployed API only answers signed-in users, so the login token goes along.
 const BASE = '/api/taste';
 
+async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${BASE}/${path}`, body === undefined ? undefined : {
+  const headers = await authHeaders();
+  const res = await fetch(`${BASE}/${path}`, body === undefined ? { headers } : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
