@@ -106,8 +106,8 @@ async function tmdbFetch(endpoint: string) {
 // PUBLIC API FUNCTIONS (TMDB ONLY)
 // -------------------------------------------------------------
 
-export async function getTrendingMovies() {
-    return tmdbFetch("trending/movie/week");
+export async function getTrendingMovies(page = 1) {
+    return tmdbFetch(`trending/movie/week?page=${page}`);
 }
 
 export async function getMovieDetails(

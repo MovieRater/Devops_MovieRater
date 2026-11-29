@@ -12,6 +12,7 @@ import {
 } from "./tmdb";
 
 import { getOmdbRatingsCached } from "./omdb";
+import { hasAnyRating } from "@/models/ratingDisplay";
 
 import {
     BasicMovie,
@@ -201,12 +202,31 @@ function saveTrendingCache(movies: TrendingMovie[]) {
 // FULL TRENDING PIPELINE
 // -------------------------------------------------------------
 
+// Films without any rating are hidden (App.tsx), so one TMDB page (20 films) can leave the
+// front page short. Further pages are fetched until enough films have a rating, within a cap
+// that keeps OMDb lookups (up to 20 per page) inside its daily limit.
+export const TRENDING_TARGET = 20;
+export const TRENDING_MAX_PAGES = 5;
+const TMDB_PAGE_SIZE = 20;
+
+async function fetchTrendingPage(page: number): Promise<TrendingMovie[]> {
+    const tmdbTrending = await getTrendingMovies(page);
+    const mapped = tmdbTrending.results
+        .map(mapTmdbBasicMovie)
+        .map((movie: BasicMovie) => ({ ...movie, genre: mapGenres(movie.genre) }));
+    return Promise.all(mapped.map(buildTrendingMovie));
+}
+
+const ratedCount = (movies: TrendingMovie[]) => movies.filter((m) => hasAnyRating(m.ratings)).length;
+
 export async function loadTrendingMovies(): Promise<TrendingMovie[]> {
-    // 1. Try cache
+    // 1. Try cache, retrying movies that were incomplete last time
     const cached = loadCachedTrending();
+    let retried = false;
 
     if (cached) {
         const retryMovies = cached.filter(m => m.retryNeeded);
+        retried = retryMovies.length > 0;
 
         if (retryMovies.length > 0) {
             console.log("Retrying incomplete movies:", retryMovies.length);
@@ -219,32 +239,28 @@ export async function loadTrendingMovies(): Promise<TrendingMovie[]> {
                 const index = cached.findIndex(m => m.id === movie.id);
                 cached[index] = updated;
             }
-
-            saveTrendingCache(cached);
         }
-
-        return cached;
     }
 
-    // 2. Fetch TMDB trending
-    const tmdbTrending = await getTrendingMovies();
+    // 2. Fetch TMDB pages (continuing after the cached ones) until enough films have a rating
+    const movies = cached ?? [];
+    let page = Math.floor(movies.length / TMDB_PAGE_SIZE) + 1;
+    let fetched = false;
 
-    // 3. Map TMDB → Movie
-    const mapped =
-        tmdbTrending.results
-            .map(mapTmdbBasicMovie)
-            .map(movie => ({
-                ...movie,
-                genre: mapGenres(movie.genre)
-            }));
+    while (ratedCount(movies) < TRENDING_TARGET && page <= TRENDING_MAX_PAGES) {
+        const next = await fetchTrendingPage(page);
+        const known = new Set(movies.map((m) => m.id));
+        movies.push(...next.filter((m) => !known.has(m.id))); // trending can shift between pages
+        fetched = true;
+        if (next.length < TMDB_PAGE_SIZE) break; // no more pages
+        page++;
+    }
 
-    // 4. Build complete movies (TMDB + OMDB)
-    const finalMovies = await Promise.all(mapped.map(buildTrendingMovie));
+    // 3. Cache. A fresh list starts a new 24-hour period; topping up a cached list does not extend it.
+    if (!cached) saveTrendingCache(movies);
+    else if (fetched || retried) saveCache(TRENDING_CACHE_KEY, movies);
 
-    // 5. Cache final movies
-    saveTrendingCache(finalMovies);
-
-    return finalMovies;
+    return movies;
 }
 
 export async function loadSearchResults(
