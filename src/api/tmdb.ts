@@ -144,6 +144,10 @@ export async function getMovieReleaseDates(
     return tmdbFetch(`movie/${id}/release_dates`);
 }
 
+export async function getMovie(id: number) {
+    return tmdbFetch(`movie/${id}`);
+}
+
 
 // -------------------------------------------------------------
 // SAFE WRAPPER FOR EXTERNAL IDS (RETRY DETECTION)

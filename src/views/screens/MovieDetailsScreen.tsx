@@ -6,6 +6,8 @@ import { MetacriticLogo } from '../components/logos/MetacriticLogo';
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from '../ui/dialog';
 import { useState, useEffect } from 'react';
 import { Movie, EnabledRatings } from '../../models/movie';
+import { useReaction } from '../../controllers/useReactions';
+import { REACTION } from '../../models/reaction';
 
 interface MovieDetailsProps {
   movie: Movie;
@@ -43,6 +45,10 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
   const metacriticColor = getRatingColor(fullMovie.ratings.metacritic, 'metacritic');
 
   const ratingsToShow = enabledRatings || { imdb: true, rottenTomatoes: true, metacritic: true };
+  const { reaction, toggle, canReact } = useReaction(fullMovie.id);
+  console.log("movie", fullMovie.id);
+  console.log("reaction", reaction);
+  console.log("canReact", canReact);
 
   return (
     <div className="min-h-screen bg-background">
@@ -180,6 +186,39 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
                   )}
                 </div>
               </div>
+
+              {canReact && (
+                  <div className="flex gap-2">
+                    <button
+                        onClick={() => {
+                          console.log("LIKE CLICKED");
+                          toggle(REACTION.like);
+                        }}
+                        className={`px-3 py-1 rounded-md text-sm border transition-colors ${
+                            reaction === REACTION.like
+                                ? 'bg-blue-500 text-white border-blue-500'
+                                : 'border-border hover:bg-secondary'
+                        }`}
+                    >
+                      👍 Like
+                    </button>
+
+                    <button
+                        onClick={() => {
+                          console.log("LOVE CLICKED");
+                          toggle(REACTION.love);
+                        }}
+                        className={`px-3 py-1 rounded-md text-sm border transition-colors ${
+                            reaction === REACTION.love
+                                ? 'bg-yellow-500 text-black border-yellow-500'
+                                : 'border-border hover:bg-secondary'
+                        }`}
+                    >
+                      ⭐ Love
+                    </button>
+                  </div>
+              )}
+
 
               {/* Genre tags */}
               <div className="flex flex-wrap gap-2">

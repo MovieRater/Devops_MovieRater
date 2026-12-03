@@ -8,7 +8,8 @@ import {
     mapTmdbBasicMovie,
     searchMovies,
     getMovieDetails,
-    getMovieReleaseDates
+    getMovieReleaseDates,
+    getMovie
 } from "./tmdb";
 
 import { getOmdbRatingsCached } from "./omdb";
@@ -272,5 +273,22 @@ export async function loadMovieDetails(
 ): Promise<Movie> {
     return buildMovie(movie);
 }
+
+export async function loadBasicMovieById(
+    id: number
+): Promise<BasicMovie> {
+    const movie = await getMovie(id);
+
+    return {
+        id: movie.id,
+        title: movie.title,
+        year: parseInt(movie.release_date?.slice(0, 4)) || 0,
+        posterUrl: movie.poster_path
+            ? `https://image.tmdb.org/t/p/w500${movie.poster_path}`
+            : "",
+        genre: movie.genres?.map((g: { name: string }) => g.name) ?? [],
+    };
+}
+
 
 
