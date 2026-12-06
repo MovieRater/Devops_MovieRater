@@ -28,6 +28,24 @@ describe('nextAnchor', () => {
   });
 });
 
+describe('nextAnchor with a raised target (Rate more films)', () => {
+  const anchors = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => film(id));
+  const five = [1, 2, 3, 4, 5].map((id) => ans(id, 'like', 'anchor'));
+
+  it('keeps asking until the raised number of anchors has a real answer', () => {
+    expect(nextAnchor(anchors, five)).toBeNull();
+    expect(nextAnchor(anchors, five, 8)?.tmdbId).toBe(6);
+    const eight = [...five, ans(6, 'unseen', 'anchor'), ans(7, 'like', 'anchor'), ans(8, 'not', 'anchor')];
+    expect(nextAnchor(anchors, eight, 8)?.tmdbId).toBe(9); // "haven't seen" does not count
+    expect(nextAnchor(anchors, [...eight, ans(9, 'super', 'anchor')], 8)).toBeNull();
+  });
+
+  it('ends when the list runs out, even below the target', () => {
+    const all = anchors.map((f) => ans(f.tmdbId, 'unseen', 'anchor'));
+    expect(nextAnchor(anchors, all, 8)).toBeNull();
+  });
+});
+
 describe('nextHunchFilm', () => {
   const hunches = [hunch('a', [10, 11]), hunch('b', [20, 21])];
 

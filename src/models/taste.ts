@@ -55,6 +55,32 @@ export interface Vibe {
   refineText?: string;
 }
 
+/** A release-year window: from = first year included, before = first year excluded. */
+export interface Era {
+  from?: number;
+  before?: number;
+  label: string;
+}
+
+/** Fixed meaning of the era words in the vibe pair and the refine chips. */
+export const ERAS: Record<string, Era> = {
+  Newer: { from: 2022, label: 'released 2022 or later' },
+  Classic: { before: 2010, label: 'released before 2010' },
+  Older: { before: 2010, label: 'released before 2010' },
+};
+
+/**
+ * The era the user asked for, or null. Refine chips come after the vibe answers,
+ * so the last era word wins: "Classic" then the "Newer" chip means Newer.
+ */
+export function vibeEra(vibe: Vibe): Era | null {
+  const words = [...vibe.choices, ...vibe.refineChips].filter((w) => w in ERAS);
+  return words.length ? ERAS[words[words.length - 1]] : null;
+}
+
+export const inEra = (year: number, era: Era): boolean =>
+  (era.from === undefined || year >= era.from) && (era.before === undefined || year < era.before);
+
 export interface Pick extends Film {
   reason: string;
 }

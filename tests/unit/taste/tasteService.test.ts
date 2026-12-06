@@ -81,6 +81,27 @@ describe('TasteService AI integration', () => {
   });
 
   it.each([
+    ['Newer vibe', ['Newer'], [], [2022, 2024]],
+    ['Classic vibe', ['Classic'], [], [1985, 2009]],
+    ['Older chip', [], ['Older'], [1985, 2009]],
+    ['Newer chip overriding a Classic vibe', ['Classic'], ['Newer'], [2022, 2024]],
+    ['no era', ['Laugh'], [], [1985, 2009, 2010, 2021, 2022, 2024]],
+  ])('keeps only picks inside the era for %s, using the TMDB year', async (_, choices, refineChips, years) => {
+    const { ai, findFilm, service } = setup();
+    const all = [1985, 2009, 2010, 2021, 2022, 2024];
+    // The AI claims 2023 for every pick; TMDB's year is what counts.
+    ai.recommend.mockResolvedValue({ picks: all.map((y) => ({ ...pick(y), year: 2023 })), note: { relevant: true, understood: '' } });
+    findFilm.mockImplementation(async (title) => {
+      const id = Number(title.split(' ')[1]);
+      return { ...film(id), year: id };
+    });
+    const req = request();
+    req.vibe = { choices, refineChips };
+    const { picks } = await service.recommendations(req);
+    expect(picks.map((p) => p.year)).toEqual(years);
+  });
+
+  it.each([
     [undefined, { relevant: true, understood: 'calm' }, undefined],
     ['   ', { relevant: true, understood: 'calm' }, undefined],
     ['unrelated question', { relevant: false, understood: 'discard this' }, { relevant: false, understood: '' }],
