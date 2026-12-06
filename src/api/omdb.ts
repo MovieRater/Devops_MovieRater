@@ -86,49 +86,92 @@ export function mapOmdbRatings(omdb: OmdbMovieResponse): OmdbRatings {
 // -------------------------------------------------------------
 // LOCAL CACHE (OMDB HAS STRICT LIMITS)
 // -------------------------------------------------------------
-// TODO:
-// Add cache expiration (TTL).
-// Current implementation stores ratings indefinitely in localStorage.
-// Consider 24h-7d expiration since ratings for newly released movies
-// can change significantly during the first weeks after release.
 const OMDB_CACHE_KEY = "omdb_cache";
 
-function loadOmdbCache(): Record<string, OmdbRatings> {
+const HOUR_MS = 60 * 60 * 1000;
+/** Films with all three scores rarely change. */
+export const OMDB_COMPLETE_TTL_MS = 7 * 24 * HOUR_MS;
+/**
+ * A missing score (often Rotten Tomatoes on a new film) usually arrives later, so incomplete
+ * ratings are asked for again soon. Shorter than the 24-hour trending list, so its next
+ * refresh picks the score up.
+ */
+export const OMDB_INCOMPLETE_TTL_MS = 12 * HOUR_MS;
+
+interface OmdbCacheEntry {
+    ratings: OmdbRatings;
+    fetchedAt: number;
+}
+
+type OmdbCache = Record<string, OmdbCacheEntry>;
+
+function loadOmdbCache(): OmdbCache {
     try {
-        return JSON.parse(localStorage.getItem(OMDB_CACHE_KEY) || "{}");
+        const parsed = JSON.parse(localStorage.getItem(OMDB_CACHE_KEY) || "{}");
+        return parsed && typeof parsed === "object" ? parsed : {};
     } catch {
         return {};
     }
 }
 
-function saveOmdbCache(cache: Record<string, OmdbRatings>) {
-    localStorage.setItem(OMDB_CACHE_KEY, JSON.stringify(cache));
+function saveOmdbCache(cache: OmdbCache) {
+    try {
+        localStorage.setItem(OMDB_CACHE_KEY, JSON.stringify(cache));
+    } catch {
+        /* storage full or unavailable: the ratings are still returned */
+    }
+}
+
+function isComplete(ratings: OmdbRatings): boolean {
+    return ratings.imdb > 0 && ratings.rottenTomatoes > 0 && ratings.metacritic > 0;
+}
+
+/** Entries saved before the cache had timestamps have no fetchedAt and count as expired. */
+function isFresh(entry: OmdbCacheEntry | undefined, now: number): entry is OmdbCacheEntry {
+    if (!entry || typeof entry.fetchedAt !== "number" || !entry.ratings) return false;
+    const ttl = isComplete(entry.ratings) ? OMDB_COMPLETE_TTL_MS : OMDB_INCOMPLETE_TTL_MS;
+    return now - entry.fetchedAt < ttl;
 }
 
 // -------------------------------------------------------------
 // CACHED LOOKUP
 // -------------------------------------------------------------
 
+/** Lookups in progress, so the same film is not asked for twice at the same time. */
+const inFlight = new Map<string, Promise<OmdbRatings>>();
+
 export async function getOmdbRatingsCached(imdbId: string): Promise<OmdbRatings> {
-    const cache = loadOmdbCache();
+    const cached = loadOmdbCache()[imdbId];
 
-    if (cache[imdbId]) {
-        return cache[imdbId];
+    if (isFresh(cached, Date.now())) {
+        return cached.ratings;
     }
 
-    try {
-        const omdb = await getOmdbByImdbId(imdbId);
-        const ratings = mapOmdbRatings(omdb);
+    const pending = inFlight.get(imdbId);
+    if (pending) return pending;
 
-        cache[imdbId] = ratings;
-        saveOmdbCache(cache);
+    const request = (async () => {
+        try {
+            const ratings = mapOmdbRatings(await getOmdbByImdbId(imdbId));
 
-        return ratings;
-    } catch (err) {
-        console.error(`OMDB fetch failed for ${imdbId}:`, err);
+            // Read the cache again before writing. The trending page looks up many films at
+            // once; writing back the copy read before the request would drop their entries.
+            const cache = loadOmdbCache();
+            cache[imdbId] = { ratings, fetchedAt: Date.now() };
+            saveOmdbCache(cache);
 
-        // Rethrow, so the caller marks the movie for retry. Empty ratings would look like
-        // "this film has no ratings" and hide it (isListable), emptying the page in an outage.
-        throw err;
-    }
+            return ratings;
+        } catch (err) {
+            console.error(`OMDB fetch failed for ${imdbId}:`, err);
+
+            // Rethrow, so the caller marks the movie for retry. Empty ratings would look like
+            // "this film has no ratings" and hide it (isListable), emptying the page in an outage.
+            throw err;
+        } finally {
+            inFlight.delete(imdbId);
+        }
+    })();
+
+    inFlight.set(imdbId, request);
+    return request;
 }
