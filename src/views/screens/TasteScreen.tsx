@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Clock, EyeOff, Loader2, RotateCcw, Search, Sparkles, Star, ThumbsDown, ThumbsUp, Undo2, X } from 'lucide-react';
 import type { AiMode, Answer, Film, Hunch, HunchFilm, NoteVerdict, Pick, PickReaction, Reaction, Verdict } from '@/models/taste';
+import { ERAS, vibeEra } from '@/models/taste';
 import { useTasteStore } from '@/controllers/useTasteStore';
-import { hunchStatus, nextAnchor, nextHunchFilm, picksMissed } from '@/controllers/tasteGame';
-import { fetchAnchors, fetchHunches, fetchRecommendations } from '@/api/taste';
+import {
+  ANCHORS_NEEDED, MAX_PICK_ROUNDS, MORE_ANCHORS, anchorOpinions, hunchStatus, nextAnchor, nextHunchFilm, picksMissed,
+} from '@/controllers/tasteGame';
+import { RELAY_TIMEOUT_MS, fetchAnchors, fetchHunches, fetchRecommendations } from '@/api/taste';
 
-type Phase = 'intro' | 'anchors' | 'thinking' | 'hunches' | 'vibe' | 'picking' | 'picks' | 'error';
+type Phase = 'intro' | 'anchors' | 'thinking' | 'hunches' | 'vibe' | 'picking' | 'picks' | 'stuck' | 'error';
+/** Why the search stopped: the AI found no film, or too many rounds went by without a yes. */
+type StuckReason = 'none' | 'many';
 
 const VIBE_PAIRS: [string, string][] = [
   ['😂 Laugh', '😬 Tension'],
@@ -157,6 +162,10 @@ interface Snapshot {
   refineOpen: boolean;
   answers: Answer[];
   reactions: PickReaction[];
+  pickRounds: number;
+  stuckReason: StuckReason;
+  anchorTarget: number;
+  resumePicks: boolean;
 }
 
 /** The Suggest now flow. Rendered inside the app, under the main header. */
@@ -189,6 +198,13 @@ export function TasteScreen() {
   const [ratingOpen, setRatingOpen] = useState(false);
   /** Undo history: one snapshot per choice. */
   const [history, setHistory] = useState<Snapshot[]>([]);
+  /** Rounds of suggestions asked for since the last yes (or since the user changed something). */
+  const [pickRounds, setPickRounds] = useState(0);
+  const [stuckReason, setStuckReason] = useState<StuckReason>('none');
+  /** Anchors with a real answer needed before moving on; "Rate more films" raises it. */
+  const [anchorTarget, setAnchorTarget] = useState(ANCHORS_NEEDED);
+  /** True while rating more films after a failed search: the next step is picks, not the mood questions. */
+  const resumePicks = useRef(false);
   /** Bumped to cancel an AI request whose answer is no longer wanted (after Undo or Start over). */
   const requestId = useRef(0);
 
@@ -197,6 +213,7 @@ export function TasteScreen() {
     const { answers: a, reactions: r } = useTasteStore.getState();
     setHistory((h) => [...h, {
       phase, hunches, hunchRounds, vibeIndex, vibeChoices, picks, pickIndex, chosen, refineOpen, answers: a, reactions: r,
+      pickRounds, stuckReason, anchorTarget, resumePicks: resumePicks.current,
     }]);
   }
 
@@ -210,6 +227,8 @@ export function TasteScreen() {
     setVibeIndex(last.vibeIndex); setVibeChoices(last.vibeChoices);
     setPicks(last.picks); setPickIndex(last.pickIndex); setChosen(last.chosen);
     setRefineOpen(last.refineOpen); setRatingOpen(false);
+    setPickRounds(last.pickRounds); setStuckReason(last.stuckReason); setAnchorTarget(last.anchorTarget);
+    resumePicks.current = last.resumePicks;
   }
 
   const fail = (err: unknown) => {
@@ -218,6 +237,8 @@ export function TasteScreen() {
   };
 
   const latest = () => useTasteStore.getState().answers;
+  // Relay answers by hand and may take minutes; otherwise the default limit ends the spinner.
+  const timeoutMs = mode === 'relay' ? RELAY_TIMEOUT_MS : undefined;
 
   async function start(fresh: boolean) {
     if (fresh) reset();
@@ -225,6 +246,7 @@ export function TasteScreen() {
     setHistory([]);
     setHunches([]); setHunchRounds(0); setPicks([]); setVibeIndex(0); setVibeChoices([]);
     setRefineOpen(false); setRefineChips([]); setRefineText('');
+    setPickRounds(0); setAnchorTarget(ANCHORS_NEEDED); resumePicks.current = false;
     setPhase('anchors');
     try {
       const res = await fetchAnchors();
@@ -239,7 +261,7 @@ export function TasteScreen() {
     setPhase('thinking');
     const id = ++requestId.current;
     try {
-      const res = await fetchHunches({ answers: latest() });
+      const res = await fetchHunches({ answers: latest() }, timeoutMs);
       if (id !== requestId.current) return;
       setMode(res.mode);
       // Keep ids unique across rounds.
@@ -247,14 +269,52 @@ export function TasteScreen() {
       const all = [...existing, ...fresh];
       setHunches(all);
       setHunchRounds(rounds + 1);
-      setPhase(nextHunchFilm(all, latest()) ? 'hunches' : 'vibe');
+      if (nextHunchFilm(all, latest())) setPhase('hunches');
+      else afterRating();
     } catch (err) { if (id === requestId.current) fail(err); }
+  }
+
+  /** Where the game goes when there is nothing more to rate. */
+  function afterRating() {
+    if (resumePicks.current) loadPicks(vibeChoices, refineChips, refineText);
+    else setPhase('vibe');
   }
 
   function onAnchorAnswer(film: Film, verdict: Verdict) {
     checkpoint();
     answer(film, verdict, 'anchor');
-    if (!nextAnchor(anchors, latest())) loadHunches([], 0);
+    if (nextAnchor(anchors, latest(), anchorTarget)) return;
+    if (resumePicks.current) loadPicks(vibeChoices, refineChips, refineText);
+    else loadHunches([], 0);
+  }
+
+  /**
+   * No suggestion fits: get a few more ratings, then look again with the same mood.
+   * More warm-up films first; when those run out, the AI proposes new films to rate.
+   */
+  async function rateMore() {
+    checkpoint();
+    resumePicks.current = true;
+    const target = anchorOpinions(latest()) + MORE_ANCHORS;
+    setAnchorTarget(target);
+    if (nextAnchor(anchors, latest(), target)) { setPhase('anchors'); return; }
+    setPhase('thinking');
+    const id = ++requestId.current;
+    try {
+      const res = await fetchAnchors(); // a new draw from the starter pool
+      if (id !== requestId.current) return;
+      if (nextAnchor(res.anchors, latest(), target)) {
+        setAnchors(res.anchors);
+        setPhase('anchors');
+      } else await loadHunches(hunches, hunchRounds);
+    } catch (err) { if (id === requestId.current) fail(err); }
+  }
+
+  function changeMood() {
+    checkpoint();
+    resumePicks.current = false;
+    setVibeIndex(0); setVibeChoices([]); setRefineChips([]); setRefineText('');
+    setPhase('vibe');
   }
 
   function onHunchAnswer(hunch: Hunch, film: HunchFilm, verdict: Verdict) {
@@ -262,11 +322,12 @@ export function TasteScreen() {
     answer(film, verdict, 'hunch', hunch.id);
     if (nextHunchFilm(hunches, latest())) return;
     const anyLead = hunches.some((h) => ['confirmed', 'narrowed'].includes(hunchStatus(h, latest())));
-    if (!anyLead && hunchRounds < MAX_HUNCH_ROUNDS) loadHunches(hunches, hunchRounds);
-    else setPhase('vibe');
+    if (!anyLead && hunchRounds < MAX_HUNCH_ROUNDS && !resumePicks.current) loadHunches(hunches, hunchRounds);
+    else afterRating();
   }
 
-  async function loadPicks(choices: string[], chips: string[], text: string) {
+  /** `round` counts the requests since the last yes; 0 starts a new count. */
+  async function loadPicks(choices: string[], chips: string[], text: string, round = 0) {
     setPhase('picking');
     const id = ++requestId.current;
     try {
@@ -275,9 +336,18 @@ export function TasteScreen() {
         hunches: hunches.map((h) => ({ hunch: h, status: hunchStatus(h, latest()) })),
         vibe: { choices: choices.map(stripEmoji), refineChips: chips, refineText: text || undefined },
         reactions: useTasteStore.getState().reactions,
-      });
+      }, timeoutMs);
       if (id !== requestId.current) return;
       setMode(res.mode);
+      setPickRounds(round);
+      if (!res.picks.length) {
+        // Nothing found: stop here and ask for more ratings, instead of asking the AI again.
+        setPicks([]); setChosen(null); setRatingOpen(false); setRefineOpen(false);
+        setStuckReason('none');
+        setPhase('stuck');
+        return;
+      }
+      resumePicks.current = false;
       setPicks(res.picks);
       setNoteVerdict(res.note);
       setPickIndex(0);
@@ -307,11 +377,16 @@ export function TasteScreen() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  /** Next pick; when the list runs out, ask for more (reacted films are never suggested again). */
-  function nextPick() {
+  /**
+   * Next pick; when the list runs out, ask for more (reacted films are never suggested again).
+   * After MAX_PICK_ROUNDS rounds without a yes the search ends, so it cannot go on forever.
+   */
+  function nextPick(afterYes = false) {
     setRatingOpen(false);
     if (pickIndex + 1 < picks.length) setPickIndex(pickIndex + 1);
-    else loadPicks(vibeChoices, refineChips, refineText);
+    else if (afterYes) loadPicks(vibeChoices, refineChips, refineText);
+    else if (pickRounds + 1 >= MAX_PICK_ROUNDS) { setRefineOpen(false); setStuckReason('many'); setPhase('stuck'); }
+    else loadPicks(vibeChoices, refineChips, refineText, pickRounds + 1);
   }
 
   function onPickReact(pick: Pick, reaction: Reaction) {
@@ -319,6 +394,7 @@ export function TasteScreen() {
     react(pick, reaction);
     if (reaction === 'up') {
       setChosen(pick);
+      setPickRounds(0);
       return;
     }
     nextPick();
@@ -334,8 +410,9 @@ export function TasteScreen() {
 
   const currentPick = phase === 'picks' && !chosen ? picks[pickIndex] : undefined;
 
-  const anchorOpinions = answers.filter((a) => a.source === 'anchor' && a.verdict !== 'unseen').length;
-  const currentAnchor = phase === 'anchors' ? nextAnchor(anchors, answers) : null;
+  const opinions = anchorOpinions(answers);
+  const currentAnchor = phase === 'anchors' ? nextAnchor(anchors, answers, anchorTarget) : null;
+  const era = vibeEra({ choices: vibeChoices.map(stripEmoji), refineChips });
   const currentHunch = phase === 'hunches' ? nextHunchFilm(hunches, answers) : null;
 
   return (
@@ -397,7 +474,9 @@ export function TasteScreen() {
             <FilmCard
               key={currentAnchor.tmdbId}
               film={currentAnchor}
-              kicker={`Warm-up · ${Math.min(anchorOpinions + 1, 5)} of 5`}
+              kicker={anchorTarget > ANCHORS_NEEDED
+                ? `A few more · ${anchorTarget - opinions} to go`
+                : `Warm-up · ${Math.min(opinions + 1, ANCHORS_NEEDED)} of ${ANCHORS_NEEDED}`}
               onAnswer={(v) => onAnchorAnswer(currentAnchor, v)}
             />
           )}
@@ -415,7 +494,7 @@ export function TasteScreen() {
                 onAnswer={(v) => onHunchAnswer(currentHunch.hunch, currentHunch.film, v)}
               />
               <div className="max-w-[260px] mx-auto mt-6 text-center">
-                <button onClick={() => { checkpoint(); setPhase('vibe'); }} className="text-sm underline text-muted-foreground hover:text-foreground">
+                <button onClick={() => { checkpoint(); afterRating(); }} className="text-sm underline text-muted-foreground hover:text-foreground">
                   Enough, show me films
                 </button>
               </div>
@@ -468,7 +547,10 @@ export function TasteScreen() {
                     {REFINE_CHIPS.map((chip) => (
                       <button
                         key={chip}
-                        onClick={() => setRefineChips((c) => (c.includes(chip) ? c.filter((x) => x !== chip) : [...c, chip]))}
+                        onClick={() => setRefineChips((c) => (c.includes(chip)
+                          ? c.filter((x) => x !== chip)
+                          // Newer and Older exclude each other.
+                          : [...c.filter((x) => !(chip in ERAS && x in ERAS)), chip]))}
                         className={`rounded-full border px-3 py-1 text-sm ${refineChips.includes(chip) ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-secondary'}`}
                       >
                         {chip}
@@ -491,8 +573,6 @@ export function TasteScreen() {
                 </div>
               )}
 
-              {picks.length === 0 && <p className="text-muted-foreground">No picks came back. Try "Not quite right?".</p>}
-
               {chosen && (
                 <div className="max-w-[300px] mx-auto text-center">
                   <div className="rounded-2xl overflow-hidden border border-border bg-secondary aspect-[2/3] mb-4">
@@ -501,7 +581,7 @@ export function TasteScreen() {
                   <h3 className="text-2xl font-semibold mb-1">Enjoy {chosen.title}! 🍿</h3>
                   <p className="text-sm text-muted-foreground mb-4">{chosen.year} · {chosen.genres.slice(0, 3).join(' · ')}</p>
                   <button
-                    onClick={() => { checkpoint(); setChosen(null); nextPick(); }}
+                    onClick={() => { checkpoint(); setChosen(null); nextPick(true); }}
                     className="text-sm underline text-muted-foreground hover:text-foreground"
                   >
                     Show me another
@@ -540,6 +620,33 @@ export function TasteScreen() {
             </div>
           )}
 
+          {phase === 'stuck' && (
+            <div className="max-w-md rounded-2xl border border-border p-6">
+              <h2 className="text-2xl font-semibold mb-2">
+                {stuckReason === 'many' ? 'Still nothing that fits?' : "We couldn't find a film for right now"}
+              </h2>
+              <p className="text-muted-foreground mb-2">
+                {stuckReason === 'many'
+                  ? `You have been through ${MAX_PICK_ROUNDS} rounds of suggestions without a match, so we stop here.`
+                  : 'Nothing new came up that matches your taste and mood.'}
+                {' '}Rate a few more films you like, and we will have more to go on.
+              </p>
+              {era && (
+                <p className="text-sm text-muted-foreground mb-2">
+                  You asked for films {era.label}. Changing your mood widens the search.
+                </p>
+              )}
+              <div className="flex flex-wrap gap-3 mt-4">
+                <button onClick={rateMore} className="rounded-xl bg-primary text-primary-foreground px-4 py-2.5">
+                  Rate more films
+                </button>
+                <button onClick={changeMood} className="rounded-xl border border-border px-4 py-2.5 hover:bg-secondary">
+                  Change my mood
+                </button>
+              </div>
+            </div>
+          )}
+
           {phase === 'error' && (
             <div className="rounded-2xl border border-destructive/50 p-4">
               <p className="font-semibold mb-1">Something went wrong</p>
@@ -573,10 +680,12 @@ function Spinner({ text, relay = false }: { text: string; relay?: boolean }) {
       <div className="flex items-center gap-3 justify-center">
         <Loader2 className="w-5 h-5 animate-spin" /> {text}
       </div>
-      {relay && (
+      {relay ? (
         <p className="text-xs mt-3">
           Claude Code is answering by hand. This usually takes 30–60 seconds · {seconds}s
         </p>
+      ) : seconds >= 15 && (
+        <p className="text-xs mt-3">Still working. This can take a minute or two · {seconds}s</p>
       )}
     </div>
   );

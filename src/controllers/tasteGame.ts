@@ -2,6 +2,13 @@ import type { Answer, Film, Hunch, HunchFilm, HunchStatus, PickReaction, Verdict
 
 /** Anchors answered with a real opinion (not "haven't seen") before hunches start. */
 export const ANCHORS_NEEDED = 5;
+/** Extra films asked for when no suggestion fits ("Rate more films"). */
+export const MORE_ANCHORS = 3;
+/**
+ * Rounds of suggestions (about 10 films each) shown without a yes before the game stops
+ * asking the AI for more and asks the user to rate more films instead.
+ */
+export const MAX_PICK_ROUNDS = 3;
 /** Thumbs down on this many picks (out of the first 5 reacted to) opens the refine step. */
 export const MISSES_FOR_REFINE = 3;
 
@@ -11,10 +18,17 @@ export function answerFor(answers: Answer[], tmdbId: number): Answer | undefined
   return answers.find((a) => a.film.tmdbId === tmdbId);
 }
 
-/** Next anchor card, or null once enough anchors have a real answer (or the list runs out). */
-export function nextAnchor(anchors: Film[], answers: Answer[]): Film | null {
-  const opinions = answers.filter((a) => a.source === 'anchor' && a.verdict !== 'unseen').length;
-  if (opinions >= ANCHORS_NEEDED) return null;
+/** Anchors answered with a real opinion so far. */
+export function anchorOpinions(answers: Answer[]): number {
+  return answers.filter((a) => a.source === 'anchor' && a.verdict !== 'unseen').length;
+}
+
+/**
+ * Next anchor card, or null once enough anchors have a real answer (or the list runs out).
+ * "Rate more films" raises `needed` above the usual five.
+ */
+export function nextAnchor(anchors: Film[], answers: Answer[], needed = ANCHORS_NEEDED): Film | null {
+  if (anchorOpinions(answers) >= needed) return null;
   return anchors.find((f) => !answerFor(answers, f.tmdbId)) ?? null;
 }
 

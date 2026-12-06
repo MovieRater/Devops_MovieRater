@@ -45,6 +45,7 @@ const PICKS: Record<string, PickDraft[]> = {
     { title: 'The Intouchables', year: 2011, reason: 'Warm and very funny, like the comedies you loved.' },
     { title: 'Hot Fuzz', year: 2007, reason: 'Sharp comedy that turns into an action film.' },
     { title: 'Booksmart', year: 2019, reason: 'Big-hearted teen comedy, newer.' },
+    { title: 'Everything Everywhere All at Once', year: 2022, reason: 'Wild, funny and surprisingly moving.' },
   ],
   Crime: [
     { title: 'Goodfellas', year: 1990, reason: 'Classic crime, faster and funnier than most.' },
@@ -53,10 +54,12 @@ const PICKS: Record<string, PickDraft[]> = {
   Drama: [
     { title: 'The Green Mile', year: 1999, reason: 'Big emotional drama from the Shawshank team.' },
     { title: 'Dead Poets Society', year: 1989, reason: 'A character drama that hits hard.' },
+    { title: 'Past Lives', year: 2023, reason: 'A quiet drama that stays with you.' },
   ],
   'Science Fiction': [
     { title: 'The Prestige', year: 2006, reason: 'A puzzle box with an emotional payoff.' },
     { title: 'Ex Machina', year: 2014, reason: 'Small, smart sci-fi.' },
+    { title: 'Dune: Part Two', year: 2024, reason: 'Big-screen sci-fi with real scale.' },
   ],
   Animation: [
     { title: "Howl's Moving Castle", year: 2004, reason: 'More Ghibli magic.' },
@@ -64,6 +67,7 @@ const PICKS: Record<string, PickDraft[]> = {
   ],
   Horror: [
     { title: 'A Quiet Place', year: 2018, reason: 'Tense horror that is easy to get into.' },
+    { title: 'Talk to Me', year: 2022, reason: 'Fresh, nasty and tense horror.' },
   ],
   Action: [
     { title: 'Edge of Tomorrow', year: 2014, reason: 'Action with a clever twist.' },

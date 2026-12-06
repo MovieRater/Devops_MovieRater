@@ -46,6 +46,14 @@ describe('ClaudeClient', () => {
     }
   });
 
+  it('turns the era word into a fixed year range in the prompt', async () => {
+    respond({ picks: [], note: { relevant: true, understood: '' } });
+    await new ClaudeClient().recommend({ ...input, vibe: { choices: ['Laugh', 'Classic'], refineChips: ['Newer'] } });
+    const prompt: string = create.mock.calls[0][0].messages[0].content;
+    expect(prompt).toContain('VIBE for right now: Laugh\nERA (hard rule): only suggest films released 2022 or later.');
+    expect(prompt).not.toMatch(/Classic|Newer/);
+  });
+
   it('trims and limits the free-text preference sent to Claude', async () => {
     respond({ picks: [], note: { relevant: true, understood: '' } });
     await new ClaudeClient().recommend({ ...input, vibe: { ...input.vibe, refineText: `  ${'x'.repeat(350)}  ` } });

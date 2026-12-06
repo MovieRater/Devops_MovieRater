@@ -1,6 +1,7 @@
 import type {
   Answer, Film, Hunch, HunchesResponse, Pick, RecommendationsRequest, RecommendationsResponse,
 } from '../../src/models/taste';
+import { inEra, vibeEra } from '../../src/models/taste';
 import type { AiClient, ClueLine } from './aiClient';
 import type { TmdbRepository } from './tmdbRepository';
 import starterPool from './starterPool.json';
@@ -122,7 +123,9 @@ export class TasteService {
       ...req.answers.filter((a) => a.verdict !== 'unseen').map((a) => a.film.tmdbId),
       ...req.reactions.map((r) => r.film.tmdbId),
     ]);
-    const verified = await this.verify(draft.picks, exclude);
+    // The prompt asks for the era, but the TMDB year decides: picks outside it are dropped.
+    const era = vibeEra(req.vibe);
+    const verified = (await this.verify(draft.picks, exclude)).filter((p) => !era || inEra(p.film.year, era));
     const picks: Pick[] = verified.slice(0, MAX_PICKS).map((p) => ({ ...p.film, reason: capReason(p.reason) }));
     const note = req.vibe.refineText?.trim()
       ? (draft.note?.relevant === false
