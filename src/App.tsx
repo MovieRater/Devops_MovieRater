@@ -220,7 +220,7 @@ export default function App() {
     {currentScreen === 'taste' ? (
         <TasteScreen />
     ) : currentScreen === 'profile' ? (
-        <ProfileScreen />
+        <ProfileScreen onSelectMovie={handleSelectSearchResult} />
         ) : (
       <main className="px-6 py-6 pb-10">
         <div className="max-w-7xl mx-auto">

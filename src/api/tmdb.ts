@@ -11,6 +11,11 @@ export interface SafeExternalIdsResponse
 }
 
 export interface TmdbMovieDetails {
+    id: number;
+    title: string;
+    release_date: string;
+    poster_path: string | null;
+    genres?: TmdbGenre[];
     runtime: number;
     overview: string;
     original_language: string;
@@ -167,6 +172,19 @@ export async function safeGetExternalIds(
         // Other errors should still throw
         throw err;
     }
+}
+
+// -------------------------------------------------------------
+// ONE FILM BY ID (for lists that only store the TMDB id, such as a user's ratings)
+// -------------------------------------------------------------
+
+export async function getBasicMovie(id: number): Promise<BasicMovie> {
+    const details = await getMovieDetails(id);
+    return {
+        ...mapTmdbBasicMovie({ ...details, genre_ids: [] }),
+        // The details endpoint returns genre names directly, not ids.
+        genre: details.genres?.map((g) => g.name) ?? [],
+    };
 }
 
 // -------------------------------------------------------------

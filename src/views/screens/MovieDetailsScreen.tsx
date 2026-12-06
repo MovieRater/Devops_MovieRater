@@ -3,6 +3,7 @@ import { ImageWithFallback } from '../components/ImageWithFallback';
 import { ImdbLogo } from '../components/logos/ImdbLogo';
 import { RottenTomatoesLogo } from '../components/logos/RottenTomatoesLogo';
 import { MetacriticLogo } from '../components/logos/MetacriticLogo';
+import { ReactionButtons } from '../components/ReactionButtons';
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from '../ui/dialog';
 import { useState, useEffect } from 'react';
 import { Movie, EnabledRatings } from '../../models/movie';
@@ -161,6 +162,12 @@ export function MovieDetailsScreen({ movie, onBack, enabledRatings }: MovieDetai
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* The user's own rating, saved to their account */}
+              <div>
+                <p className="text-xs uppercase tracking-wider text-muted-foreground mb-3">Your rating</p>
+                <ReactionButtons movieId={fullMovie.id} movieTitle={fullMovie.title} />
               </div>
 
               {/* Genre tags */}
