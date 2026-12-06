@@ -1,5 +1,19 @@
 import type { Answer, Film, Hunch, HunchFilm, HunchStatus, PickReaction, Verdict } from '@/models/taste';
 
+/** The "would you rather" questions about right now, asked in this order. */
+export const VIBE_PAIRS: [string, string][] = [
+  ['😂 Laugh', '😬 Tension'],
+  ['🍿 Easy watch', '🧠 Something to chew on'],
+  ['⏱ Under 2 hours', "🛋 Epic, I've got time"],
+  ['🆕 Newer', '🎞 Classic'],
+];
+/** What can be adjusted when the suggestions miss. */
+export const REFINE_CHIPS = ['Lighter', 'Darker', 'Newer', 'Older', 'Less mainstream', 'Shorter'];
+/** Rounds of hunches asked for when none of them gives a lead. */
+export const MAX_HUNCH_ROUNDS = 2;
+/** "😂 Laugh" -> "Laugh": the word sent to the AI and matched against the eras. */
+export const stripEmoji = (s: string) => s.replace(/^[^A-Za-z]+/, '');
+
 /** Anchors answered with a real opinion (not "haven't seen") before hunches start. */
 export const ANCHORS_NEEDED = 5;
 /** Extra films asked for when no suggestion fits ("Rate more films"). */
